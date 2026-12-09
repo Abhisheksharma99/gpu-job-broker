@@ -196,6 +196,28 @@ def test_stats_show_queue_depth_longest_wait_and_provider_trouble(client, sim, m
     assert client.get("/healthz").json() == {"status": "ok"}
 
 
+def test_metrics_are_served_in_prometheus_text_format(client):
+    client.post("/jobs", json=JOB)
+    client.post("/jobs", json={**JOB, "team": "nlp", "gpus": 8})
+    advance(client, 5)
+
+    response = client.get("/metrics")
+    assert response.headers["content-type"].startswith("text/plain")
+    lines = response.text.splitlines()
+    for expected in [
+        'broker_jobs{status="running"} 2',
+        'broker_jobs{status="queued"} 0',
+        "broker_longest_wait_seconds 0",
+        'broker_nodes{status="ready"} 2',
+        "broker_node_limit 10",
+        'broker_gpus{state="busy"} 10',
+        'broker_gpus{state="total"} 12',
+        "broker_launch_backoff 0",
+        "broker_billed_dollars 2.1667",  # two nodes owe their ten-minute minimum: (4.50 + 8.50) / 6
+    ]:
+        assert expected in lines
+
+
 def test_state_survives_a_restart_of_the_service(tmp_path):
     path = str(tmp_path / "broker.db")
     first = Simulation(path, Settings())

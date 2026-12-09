@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .broker import IdempotencyConflict, InvalidJob, InvalidTransition, JobNotFound
@@ -269,6 +269,33 @@ def create_app(sim: Simulation | None = None) -> FastAPI:
             longest_wait_seconds=numbers["longest_wait_seconds"],
             launch_backoff={name: _time(at) for name, at in numbers["launch_backoff"].items()},
         )
+
+    @app.get("/metrics", response_class=PlainTextResponse, tags=["operations"])
+    def metrics() -> str:
+        """The numbers worth an alert, in the Prometheus text format."""
+        with sim.transaction():
+            numbers = sim.broker.stats()
+            nodes = sim.broker.list_nodes()
+            billed = sim.provider.invoice()
+        lines = ["# TYPE broker_jobs gauge"]
+        lines += [f'broker_jobs{{status="{name}"}} {count}' for name, count in numbers["jobs"].items()]
+        lines += [
+            "# TYPE broker_longest_wait_seconds gauge",
+            f"broker_longest_wait_seconds {numbers['longest_wait_seconds']}",
+            "# TYPE broker_nodes gauge",
+            f'broker_nodes{{status="launching"}} {sum(node.status == "launching" for node in nodes)}',
+            f'broker_nodes{{status="ready"}} {sum(node.status == "ready" for node in nodes)}',
+            "# TYPE broker_node_limit gauge",
+            f"broker_node_limit {sim.settings.max_nodes}",
+            "# TYPE broker_gpus gauge",
+            f'broker_gpus{{state="busy"}} {sum(node.used_gpus for node in nodes)}',
+            f'broker_gpus{{state="total"}} {sum(node.gpus for node in nodes)}',
+            "# TYPE broker_launch_backoff gauge",
+            f"broker_launch_backoff {len(numbers['launch_backoff'])}",
+            "# TYPE broker_billed_dollars counter",
+            f"broker_billed_dollars {billed:.4f}",
+        ]
+        return "\n".join(lines) + "\n"
 
     @app.get("/clock", response_model=ClockOut, tags=["simulation"])
     def read_clock() -> ClockOut:
