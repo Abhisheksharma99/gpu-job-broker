@@ -16,6 +16,9 @@ export class NodesPanel {
   readonly now = input.required<string>();
 
   protected readonly teamColour = teamColour;
+  protected readonly anyInterruptible = computed(() =>
+    this.nodes().some((node) => node.interruptible),
+  );
   protected readonly hourlyRate = computed(() =>
     this.nodes().reduce((sum, node) => sum + node.price_per_hour, 0),
   );

@@ -37,4 +37,10 @@
       </li>
     }
   </ul>
+  @if (anyInterruptible()) {
+    <p class="legend">
+      <span class="tag">int</span> interruptible: 35% of the price, and the provider can take it
+      back.
+    </p>
+  }
 }

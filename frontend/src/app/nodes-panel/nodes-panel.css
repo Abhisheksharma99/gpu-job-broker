@@ -14,7 +14,7 @@
 
 .nodes li {
   display: grid;
-  grid-template-columns: 5rem 8.75rem minmax(0, 1fr) max-content;
+  grid-template-columns: 5rem 10rem minmax(0, 1fr) max-content;
   align-items: center;
   gap: 0.625rem;
   padding: 0.5rem 0.625rem;
@@ -46,6 +46,12 @@
 .gpus {
   display: flex;
   gap: 3px;
+}
+
+.legend {
+  margin: 0.625rem 0 0;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 
 .gpu {
