@@ -163,16 +163,14 @@ class Broker:
         """The few numbers worth watching: queue depth, the longest current wait, provider trouble."""
         now = self._clock.now()
         counts = dict(self._conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall())
-        oldest = self._conn.execute("SELECT MIN(submitted_at) FROM jobs WHERE status = 'queued'").fetchone()[
-            0
-        ]
+        waiting = self._conn.execute("SELECT MIN(submitted_at) FROM jobs WHERE status = 'queued'")
+        oldest = waiting.fetchone()[0]
         backoff = self._conn.execute(
             "SELECT node_type, retry_at FROM launch_backoff WHERE retry_at > ? ORDER BY node_type", (now,)
         ).fetchall()
+        statuses = (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED)
         return {
-            "jobs": {
-                status: counts.get(status, 0) for status in (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED)
-            },
+            "jobs": {status: counts.get(status, 0) for status in statuses},
             "longest_wait_seconds": 0 if oldest is None else now - oldest,
             "launch_backoff": {row["node_type"]: row["retry_at"] for row in backoff},
         }
