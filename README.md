@@ -208,7 +208,7 @@ cannot create two. In development `/api` is proxied to port 8000.
 
 ## Time and AI use
 
-About two and three-quarter hours of working time on 2026-12-09, in two sittings. The first
+About two and a half hours of working time on 2026-12-09, in two sittings. The first
 covered the brief. The second added interruptible nodes, the slot hand-over, aging, start-up
 reconciliation, metrics, the container image and CI.
 
