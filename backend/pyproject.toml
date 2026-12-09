@@ -1,6 +1,9 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Newer Starlette prefers httpx2 for its test client and older releases only know httpx.
+# httpx works with both, so we keep it and silence the nudge.
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]
 
 [tool.ruff]
 line-length = 110
