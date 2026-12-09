@@ -173,6 +173,27 @@ def test_fleet_never_exceeds_ten_nodes(calm):
     assert alive(sim) == []
 
 
+def test_team_holding_nothing_gets_a_slot_from_the_team_holding_the_most(calm):
+    sim = Simulation(":memory:", replace(calm, max_nodes=3, max_nodes_per_team=3))
+    for hours in (1, 2, 3):
+        sim.broker.submit("vision", 8, hours * HOUR)
+    backlog, _ = sim.broker.submit("vision", 8, HOUR)  # vision wants a fourth node; the fleet is full
+    sim.advance(BOOT)
+
+    outsider, _ = sim.broker.submit("platform", 1, HOUR)
+    sim.advance(HOUR - 1)
+    assert status(sim, outsider.id) == "queued" and len(alive(sim)) == 3  # no running job is disturbed
+
+    sim.advance(1)  # vision's one-hour job ends: its node goes to platform, not to vision's backlog
+    assert alive(sim) == ["gpu-l:vision:ready", "gpu-l:vision:ready", "gpu-s:platform:launching"]
+    assert status(sim, backlog.id) == "queued"
+    handed_over = [n for n in sim.broker.list_nodes(include_terminated=True) if n.status == "terminated"]
+    assert [n.end_reason for n in handed_over] == ["handed_over"]
+
+    sim.advance(BOOT)
+    assert status(sim, outsider.id) == "running"
+
+
 # Idle reaper ----------------------------------------------------------------
 
 

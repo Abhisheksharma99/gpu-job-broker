@@ -31,6 +31,7 @@ class Capacity:
 
 @dataclass(frozen=True)
 class Plan:
+    retire: list[str]  # node ids with nothing running: give them back first to free their slots
     starts: list[tuple[int, str]]  # (job id, node id): start the job there now
     launches: list[tuple[str, str]]  # (team, node type): ask the provider for a node
 
@@ -54,6 +55,7 @@ def plan(
     sizes: dict[str, list[int]] = {}
     for job in jobs:
         sizes.setdefault(job.team, []).append(job.gpus)
+    retire = _free_slots_for_locked_out_teams(queues, fleet, settings)
     starts: list[tuple[int, str]] = []
     launches: list[tuple[str, str]] = []
 
@@ -75,7 +77,7 @@ def plan(
         if node.ready:
             starts.append((job.id, node.node_id))
 
-    return Plan(starts, launches)
+    return Plan(retire, starts, launches)
 
 
 def _team_queues(queued: Iterable[Job], now: int, aging: int) -> dict[str, deque[Job]]:
@@ -92,6 +94,47 @@ def _team_queues(queued: Iterable[Job], now: int, aging: int) -> dict[str, deque
     for job in sorted(queued, key=lambda j: (rank(j), j.submitted_at, j.id)):
         queues.setdefault(job.team, deque()).append(job)
     return queues
+
+
+def _free_slots_for_locked_out_teams(
+    queues: dict[str, deque[Job]], fleet: list[Capacity], settings: Settings
+) -> list[str]:
+    """Make sure a team that holds no node at all is not kept out by a full fleet.
+
+    The per-team limit keeps two slots away from any one team, but those two can be taken
+    as well. When that happens, each waiting team that holds nothing is given a slot from
+    whichever team holds the most nodes (and at least two). That team's emptiest node is
+    given back at once if nothing is running on it. Otherwise it is closed to new jobs for
+    this pass; the same choice is made again on every pass, so the node drains and is given
+    back when its last job ends. Running work is never interrupted.
+
+    Returns the ids of the nodes to give back, and removes them from `fleet`.
+    """
+    retire: list[str] = []
+    if settings.queue_order != "fair":
+        return retire
+
+    holders = {node.team for node in fleet}
+    locked_out = [team for team in queues if team not in holders]
+    locked_out.sort(key=lambda team: (queues[team][0].submitted_at, queues[team][0].id))
+    spare = settings.max_nodes - len(fleet)
+
+    for _ in locked_out:
+        if spare > 0:
+            spare -= 1  # there is a free slot for this team already
+            continue
+        held = Counter(node.team for node in fleet)
+        donor, count = max(held.items(), key=lambda item: (item[1], item[0]))
+        if count < 2:
+            break
+        theirs = [node for node in fleet if node.team == donor]
+        emptiest = min(theirs, key=lambda node: (node.gpus - node.free, node.ready, node.node_id))
+        if emptiest.free == emptiest.gpus:
+            fleet.remove(emptiest)
+            retire.append(emptiest.node_id)
+        else:
+            emptiest.free = 0
+    return retire
 
 
 def _next_team(queues: dict[str, deque[Job]], fleet: list[Capacity], queue_order: str) -> str:

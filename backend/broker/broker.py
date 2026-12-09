@@ -240,6 +240,8 @@ class Broker:
             decisions = plan(
                 self._unfinished(), self._fleet(), self._settings, self._types_backing_off(now), now
             )
+            for node_id in decisions.retire:
+                self._terminate(node_id, now, "handed_over")
             for job_id, node_id in decisions.starts:
                 self._start(job_id, node_id, now)
             if all(self._launch(team, node_type, now) for team, node_type in decisions.launches):

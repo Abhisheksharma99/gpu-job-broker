@@ -167,3 +167,48 @@ def test_fifo_order_gives_the_last_slot_to_the_highest_priority_then_oldest_job(
     queued, fleet = last_slot_contest()
     fifo = replace(SETTINGS, queue_order="fifo", max_nodes_per_team=10)
     assert plan(queued, fleet, fifo).launches == [("vision", "gpu-s")]
+
+
+# A slot for a team that holds nothing -----------------------------------------
+
+
+def full_fleet(vision_busy: list[int]) -> list[Capacity]:
+    """Ten nodes: eight of vision's with the given busy GPUs each, and two full ones of speech's."""
+    fleet = [node(f"v{i}", gpus=8, free=8 - busy) for i, busy in enumerate(vision_busy)]
+    return fleet + [node(f"s{i}", team="speech", free=0) for i in range(2)]
+
+
+EIGHT_PER_TEAM = replace(SETTINGS, max_nodes_per_team=8)
+
+
+def test_locked_out_team_is_given_an_empty_node_of_the_team_holding_the_most():
+    fleet = full_fleet([8, 8, 8, 0, 8, 8, 8, 8])
+    result = plan([job(1, team="platform")], fleet, EIGHT_PER_TEAM)
+
+    assert result.retire == ["v3"]
+    assert result.launches == [("platform", "gpu-s")]
+
+
+def test_a_busy_node_is_not_taken_but_gets_no_new_jobs_so_that_it_drains():
+    fleet = full_fleet([8, 8, 8, 3, 8, 8, 8, 8])  # v3 has five GPUs free
+    result = plan([job(1, team="platform"), job(2, team="vision")], fleet, EIGHT_PER_TEAM)
+
+    assert result.retire == []
+    assert result.starts == []  # vision's job would have fitted on v3
+    assert result.launches == []
+
+
+def test_no_slot_is_taken_when_one_is_free_or_the_waiting_team_already_has_a_node():
+    nine = full_fleet([8, 8, 8, 0, 8, 8, 8, 8])[1:]
+    assert plan([job(1, team="platform")], nine, EIGHT_PER_TEAM).retire == []
+
+    speech_wants_more = [job(1, team="speech", gpus=8)]
+    assert plan(speech_wants_more, full_fleet([8, 8, 8, 0, 8, 8, 8, 8]), EIGHT_PER_TEAM).retire == []
+
+
+def test_a_team_is_never_left_with_nothing_and_fifo_order_takes_nothing():
+    one_each = [node(f"n{i}", team=f"team{i}", free=8) for i in range(10)]
+    assert plan([job(1, team="platform")], one_each, EIGHT_PER_TEAM).retire == []
+
+    fifo = replace(EIGHT_PER_TEAM, queue_order="fifo")
+    assert plan([job(1, team="platform")], full_fleet([8, 8, 8, 0, 8, 8, 8, 8]), fifo).retire == []
