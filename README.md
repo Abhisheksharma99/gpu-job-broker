@@ -162,9 +162,9 @@ the room on a node that was launched for another job, which then needs its own. 
 
 | Problem | Handling |
 | --- | --- |
-| 15 timestamps carry `+01:00` or `-07:00` instead of `Z` | Converted to UTC. They then fall exactly between their neighbours, which tells me the offsets are real and the rows are not shifted. |
+| 15 timestamps carry `+01:00` or `-07:00` instead of `Z` | Converted to UTC. 14 of the 15 then land among their neighbours in the file (the other is one of the out-of-order rows), which tells me the offsets are real and should not be ignored. |
 | Rows are not in time order | Sorted by UTC time before replay. |
-| 13 rows are exact copies of another row; a 14th is the same once its `+01:00` time is converted | Treated as client retries. The replay sends every row with a key derived from its contents, so duplicates are merged by the same idempotency code path the API uses. Some of the eight in the burst could be genuine twins; I preferred under-counting eight small jobs to double-running the five that are clearly retries. |
+| 13 rows are exact copies of another row; a 14th is the same once its `+01:00` time is converted | Treated as client retries. The replay sends every row with a key derived from its contents, so duplicates are merged by the same idempotency code path the API uses. Some of the eight in the burst could be genuine twins; I preferred under-counting eight small jobs to double-running the six outside the burst, which are clearly retries. |
 | One row asks for 3 GPUs, one for 16 | Rejected, exactly as the API would reject them, and listed in the replay output. 16 cannot fit on any node. I did not round 3 up to 4: that would bill a team for a GPU it did not ask for. |
 | Estimates are unreliable: only 49% of jobs finish within ±20% of the estimate, `speech` always says 60 minutes, one job runs 48 times its estimate | The scheduler does not use the estimate for any decision. It is stored and shown, nothing more. |
 | 30 of 31 failed jobs fail within five minutes | No action, but it is why the reaper never kills a node inside its paid minimum: the next attempt often arrives within it. |
