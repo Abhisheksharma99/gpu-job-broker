@@ -1,4 +1,4 @@
-"""Scheduling decisions as pure functions: given the queue and the fleet, say what to do next.
+"""Scheduling decisions as pure functions: given the jobs and the fleet, say what to do next.
 
 Nothing here touches the database, the clock or the provider, and nothing is remembered
 between calls. The broker calls plan() after every change and applies the result, so a
@@ -13,7 +13,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, replace
 
 from .config import NODE_TYPES, PRIORITIES, NodeType, Settings
-from .models import Job
+from .models import QUEUED, Job
 
 _RANK = {priority: rank for rank, priority in enumerate(PRIORITIES)}
 
@@ -36,18 +36,22 @@ class Plan:
 
 
 def plan(
-    queued: list[Job],
+    jobs: list[Job],
     fleet: list[Capacity],
     settings: Settings,
     unavailable: Collection[str] = (),
 ) -> Plan:
     """Decide which queued jobs start where and which nodes to launch.
 
-    `fleet` is every node that is alive. `unavailable` names node types the provider has
-    recently refused. A job with no place to go is left out of the plan and stays queued.
+    `jobs` is every unfinished job, queued or running. `fleet` is every node that is alive.
+    `unavailable` names node types the provider has recently refused. A queued job with no
+    place to go is left out of the plan and stays queued.
     """
     fleet = [replace(node) for node in fleet]
-    queues = _team_queues(queued)
+    queues = _team_queues(job for job in jobs if job.status == QUEUED)
+    sizes: dict[str, list[int]] = {}
+    for job in jobs:
+        sizes.setdefault(job.team, []).append(job.gpus)
     starts: list[tuple[int, str]] = []
     launches: list[tuple[str, str]] = []
 
@@ -59,10 +63,7 @@ def plan(
 
         node = _best_fit(job, fleet)
         if node is None:
-            if not _may_launch(team, fleet, settings):
-                continue
-            waiting = job.gpus + sum(later.gpus for later in queues.get(team, ()))
-            node_type = _node_type(job, waiting, fleet, unavailable)
+            node_type = _type_to_launch(job, sizes[team], fleet, settings, unavailable)
             if node_type is None:
                 continue
             node = Capacity(None, team, node_type.gpus, node_type.gpus, ready=False)
@@ -75,8 +76,8 @@ def plan(
     return Plan(starts, launches)
 
 
-def _team_queues(queued: list[Job]) -> dict[str, deque[Job]]:
-    """Each team's jobs in that team's own order: priority first, then age."""
+def _team_queues(queued) -> dict[str, deque[Job]]:
+    """Each team's queued jobs in that team's own order: priority first, then age."""
     queues: dict[str, deque[Job]] = {}
     for job in sorted(queued, key=lambda j: (_RANK[j.priority], j.submitted_at, j.id)):
         queues.setdefault(job.team, deque()).append(job)
@@ -109,15 +110,37 @@ def _best_fit(job: Job, fleet: list[Capacity]) -> Capacity | None:
     return min(candidates, key=lambda node: (not node.ready, node.free), default=None)
 
 
-def _may_launch(team: str, fleet: list[Capacity], settings: Settings) -> bool:
-    if len(fleet) >= settings.max_nodes:
-        return False
-    return sum(node.team == team for node in fleet) < settings.max_nodes_per_team
-
-
-def _node_type(
-    job: Job, waiting: int, fleet: list[Capacity], unavailable: Collection[str]
+def _type_to_launch(
+    job: Job,
+    team_sizes: list[int],
+    fleet: list[Capacity],
+    settings: Settings,
+    unavailable: Collection[str],
 ) -> NodeType | None:
-    """The node type to launch for this job, or None if the provider cannot supply it now."""
-    smallest_fit = next(t for t in NODE_TYPES if t.gpus >= job.gpus)
-    return None if smallest_fit.name in unavailable else smallest_fit
+    """The node type to launch for a job that fits nowhere, or None if no launch is possible now.
+
+    `team_sizes` holds the GPU count of every unfinished job of the team, this one included.
+
+    We pick the largest type that the team's present work would fill. For each type, take
+    the room left beside this job and ask whether the team's other unfinished jobs that are
+    small enough to go in that room add up to it. A team with little going on therefore gets
+    the smallest node that fits. A team with a lot of small work in flight gets a big node,
+    because node slots are the scarce resource and a burst must not spend them on tiny nodes.
+
+    If the provider is out of the preferred type we take a smaller one that qualifies. We
+    never go up in size: that would pay for GPUs nothing suggests we need.
+    """
+    own = sum(node.team == job.team for node in fleet)
+    if len(fleet) >= settings.max_nodes or own >= settings.max_nodes_per_team:
+        return None
+
+    companions = list(team_sizes)
+    companions.remove(job.gpus)
+
+    def would_fill(node_type: NodeType) -> bool:
+        room = node_type.gpus - job.gpus
+        return sum(size for size in companions if size <= room) >= room
+
+    fits = [t for t in NODE_TYPES if t.gpus >= job.gpus]
+    preferred = [t for t in reversed(fits) if would_fill(t)] or fits[:1]
+    return next((t for t in preferred if t.name not in unavailable), None)

@@ -3,18 +3,25 @@ from __future__ import annotations
 from dataclasses import replace
 
 from broker.config import Settings
-from broker.models import QUEUED, Job
+from broker.models import QUEUED, RUNNING, Job
 from broker.scheduler import Capacity, plan
 
-SETTINGS = Settings()
+SETTINGS = Settings(max_nodes=10, max_nodes_per_team=5)
 
 
 def job(job_id: int, team: str = "vision", gpus: int = 1, priority: str = "normal", at: int = 0) -> Job:
     return Job(job_id, team, gpus, 3600, priority, QUEUED, None, None, at, None, None)
 
 
+def running(job_id: int, team: str = "vision", gpus: int = 1) -> Job:
+    return Job(job_id, team, gpus, 3600, "normal", RUNNING, None, "somewhere", 0, 0, None)
+
+
 def node(node_id: str, team: str = "vision", gpus: int = 8, free: int | None = None, ready: bool = True):
     return Capacity(node_id, team, gpus, gpus if free is None else free, ready)
+
+
+# Placement ------------------------------------------------------------------
 
 
 def test_job_starts_on_a_ready_node_of_its_team_with_room():
@@ -47,19 +54,71 @@ def test_job_waits_for_a_booting_node_instead_of_launching_another():
 
 def test_booting_capacity_is_not_promised_twice():
     result = plan([job(1, gpus=4), job(2, gpus=4)], [node("booting", gpus=4, ready=False)], SETTINGS)
-    assert result.launches == [("vision", "gpu-m")]
+    assert len(result.launches) == 1
 
 
-def test_launches_the_smallest_type_that_fits_the_job():
+def test_running_jobs_are_not_scheduled_again():
+    result = plan([running(1), job(2)], [node("a", gpus=1, free=0)], SETTINGS)
+    assert result.starts == []
+    assert len(result.launches) == 1
+
+
+def test_plan_does_not_modify_its_inputs():
+    fleet = [node("a", free=4)]
+    plan([job(1, gpus=4)], fleet, SETTINGS)
+    assert fleet[0].free == 4
+
+
+# Which node type to launch ----------------------------------------------------
+
+
+def test_a_lone_job_gets_the_smallest_type_that_fits():
     assert plan([job(1, gpus=1)], [], SETTINGS).launches == [("vision", "gpu-s")]
     assert plan([job(1, gpus=2)], [], SETTINGS).launches == [("vision", "gpu-m")]
     assert plan([job(1, gpus=4)], [], SETTINGS).launches == [("vision", "gpu-m")]
     assert plan([job(1, gpus=8)], [], SETTINGS).launches == [("vision", "gpu-l")]
 
 
-def test_later_jobs_share_the_node_launched_in_the_same_pass():
+def test_a_team_with_small_work_in_flight_gets_a_node_that_work_would_fill():
+    full = [node(f"n{i}", gpus=1, free=0) for i in range(3)]
+    three_running = [running(i) for i in range(3)]
+    assert plan([*three_running, job(9)], full, SETTINGS).launches == [("vision", "gpu-m")]
+
+    full = [node("n", gpus=8, free=0)]
+    seven_running = [running(i) for i in range(7)]
+    assert plan([*seven_running, job(9)], full, SETTINGS).launches == [("vision", "gpu-l")]
+
+
+def test_a_big_job_does_not_inflate_the_node_of_a_small_one():
+    # The 8-GPU job can never sit beside the 1-GPU job, so it says nothing about how big
+    # a node the small job needs.
+    full = [node("n", gpus=8, free=0)]
+    assert plan([running(1, gpus=8), job(2, gpus=1)], full, SETTINGS).launches == [("vision", "gpu-s")]
+    assert plan([job(1, gpus=1, at=0), job(2, gpus=8, at=1)], [], SETTINGS).launches == [
+        ("vision", "gpu-s"),
+        ("vision", "gpu-l"),
+    ]
+
+
+def test_a_burst_goes_on_large_nodes_and_shares_them():
+    burst = [job(i) for i in range(20)]
+    assert plan(burst, [], SETTINGS).launches == [("vision", "gpu-l")] * 3
+
+
+def test_jobs_share_the_node_launched_for_an_earlier_job_in_the_same_pass():
     result = plan([job(1, gpus=2), job(2, gpus=2), job(3, gpus=2)], [], SETTINGS)
     assert result.launches == [("vision", "gpu-m"), ("vision", "gpu-m")]
+
+
+def test_refused_type_is_replaced_by_a_smaller_one_never_a_larger_one():
+    burst = [job(i) for i in range(8)]
+    assert plan(burst, [], SETTINGS, unavailable={"gpu-l"}).launches == [("vision", "gpu-m")] * 2
+
+    result = plan([job(1, gpus=1), job(2, team="nlp", gpus=8)], [], SETTINGS, unavailable={"gpu-s"})
+    assert result.launches == [("nlp", "gpu-l")]  # the 1-GPU job waits instead of taking a gpu-m
+
+
+# Limits and fairness ----------------------------------------------------------
 
 
 def test_fleet_limit_is_respected():
@@ -73,35 +132,26 @@ def test_team_limit_is_respected_while_other_teams_can_still_launch():
     assert result.launches == [("nlp", "gpu-s")]
 
 
-def test_no_launch_of_a_type_the_provider_just_refused():
-    result = plan([job(1, gpus=1), job(2, gpus=8)], [], SETTINGS, unavailable={"gpu-s"})
-    assert result.launches == [("vision", "gpu-l")]
-
-
 def test_within_a_team_priority_comes_before_age():
     queued = [job(1, priority="low", at=0), job(2, priority="normal", at=10), job(3, priority="high", at=20)]
     result = plan(queued, [node("a", gpus=1)], SETTINGS)
     assert result.starts == [(3, "a")]
 
 
-def test_fair_order_gives_the_last_slot_to_the_team_holding_least():
+def last_slot_contest() -> tuple[list[Job], list[Capacity]]:
+    """Nine nodes are taken. Vision (4 nodes) and nlp (none) each want the tenth."""
     fleet = [node(f"v{i}", team="vision", free=0) for i in range(4)]
     fleet += [node(f"s{i}", team="speech", free=0) for i in range(5)]
     queued = [job(1, team="vision", priority="high", at=0), job(2, team="nlp", priority="low", at=50)]
+    return queued, fleet
 
+
+def test_fair_order_gives_the_last_slot_to_the_team_holding_least():
+    queued, fleet = last_slot_contest()
     assert plan(queued, fleet, SETTINGS).launches == [("nlp", "gpu-s")]
 
 
 def test_fifo_order_gives_the_last_slot_to_the_highest_priority_then_oldest_job():
-    fleet = [node(f"v{i}", team="vision", free=0) for i in range(4)]
-    fleet += [node(f"s{i}", team="speech", free=0) for i in range(5)]
-    queued = [job(1, team="vision", priority="high", at=0), job(2, team="nlp", priority="low", at=50)]
+    queued, fleet = last_slot_contest()
     fifo = replace(SETTINGS, queue_order="fifo", max_nodes_per_team=10)
-
     assert plan(queued, fleet, fifo).launches == [("vision", "gpu-s")]
-
-
-def test_plan_does_not_modify_its_inputs():
-    fleet = [node("a", free=4)]
-    plan([job(1, gpus=4)], fleet, SETTINGS)
-    assert fleet[0].free == 4

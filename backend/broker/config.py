@@ -33,8 +33,8 @@ NODE_TYPES = (
 class Settings:
     # Policy: ours to choose. The README explains each value.
     queue_order: str = "fair"  # "fair" = least-served team first, "fifo" = one global queue
-    max_nodes_per_team: int = 5
-    idle_timeout: int = 10 * MINUTE
+    max_nodes_per_team: int = 8
+    idle_timeout: int = 5 * MINUTE
     launch_timeout: int = 9 * MINUTE
     backoff_base: int = 1 * MINUTE
     backoff_max: int = 15 * MINUTE
