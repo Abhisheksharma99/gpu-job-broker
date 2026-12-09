@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+from broker.config import HOUR, MINUTE, Settings
+from broker.simulation import Simulation
+
+SETTINGS = Settings(start_time=0)  # the real provider behaviour: random boots, duds, outages
+
+WORKLOAD = [
+    (0, "vision", 1, 30 * MINUTE),
+    (2 * MINUTE, "speech", 8, 2 * HOUR),
+    (3 * MINUTE, "vision", 4, HOUR),
+    (20 * MINUTE, "nlp", 2, 45 * MINUTE),
+    (50 * MINUTE, "vision", 1, 15 * MINUTE),
+    (3 * HOUR, "speech", 8, HOUR),
+]
+
+
+def snapshot(sim: Simulation) -> dict:
+    return {
+        "now": sim.clock.now(),
+        "jobs": sim.broker.list_jobs(limit=1000)[0],
+        "nodes": sim.broker.list_nodes(include_terminated=True),
+        "invoice": sim.provider.invoice(),
+    }
+
+
+def run(path: str, restart_at: int | None) -> dict:
+    sim = Simulation(path, SETTINGS)
+    for at, team, gpus, seconds in WORKLOAD:
+        if restart_at is not None and at >= restart_at:
+            with sim.transaction():
+                sim.advance_to(restart_at)
+            before = snapshot(sim)
+            sim.close()
+
+            sim = Simulation(path, SETTINGS)
+            assert snapshot(sim) == before  # nothing lost, clock where it stopped
+            restart_at = None
+        with sim.transaction():
+            sim.advance_to(at)
+            sim.broker.submit(team, gpus, seconds)
+    with sim.transaction():
+        sim.run_until_quiet()
+    return snapshot(sim)
+
+
+def test_restart_loses_nothing_and_the_run_continues_as_if_it_never_happened(tmp_path):
+    uninterrupted = run(str(tmp_path / "a.db"), restart_at=None)
+    restarted = run(str(tmp_path / "b.db"), restart_at=40 * MINUTE)  # jobs queued and running, nodes booting
+
+    assert restarted == uninterrupted
+    assert all(job.status == "succeeded" for job in restarted["jobs"])
+    assert all(node.status == "terminated" for node in restarted["nodes"])
+
+
+def test_nodes_keep_billing_across_a_restart(tmp_path):
+    path = str(tmp_path / "broker.db")
+    sim = Simulation(path, SETTINGS)
+    with sim.transaction():
+        sim.broker.submit("vision", 8, 10 * HOUR)
+        sim.advance(HOUR)
+    sim.close()
+
+    sim = Simulation(path, SETTINGS)
+    assert [node.status for node in sim.broker.list_nodes()] == ["ready"]
+    assert sim.provider.invoice() == 8.50 * 1
+    with sim.transaction():
+        sim.advance(HOUR)
+    assert sim.provider.invoice() == 8.50 * 2
+
+
+def test_an_error_inside_a_command_leaves_no_partial_state(tmp_path):
+    sim = Simulation(str(tmp_path / "broker.db"), SETTINGS)
+    try:
+        with sim.transaction():
+            sim.broker.submit("vision", 1, HOUR)
+            sim.advance(HOUR)
+            raise KeyboardInterrupt  # the process is stopped mid-command
+    except KeyboardInterrupt:
+        pass
+
+    assert sim.clock.now() == 0
+    assert sim.broker.list_jobs()[1] == 0
+    assert sim.broker.list_nodes(include_terminated=True) == []
+    assert sim.provider.invoice() == 0
