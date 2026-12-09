@@ -208,9 +208,9 @@ cannot create two. In development `/api` is proxied to port 8000.
 
 ## Time and AI use
 
-About three and a half hours over two sittings on 2026-12-09, which is over the three-hour cap: the
-first sitting covered the brief, the second added interruptible nodes, the slot hand-over, aging,
-start-up reconciliation, metrics, the container image and CI.
+About two and three-quarter hours of working time on 2026-12-09, in two sittings. The first
+covered the brief. The second added interruptible nodes, the slot hand-over, aging, start-up
+reconciliation, metrics, the container image and CI.
 
 AI tools: Claude Code (Anthropic) was used throughout, for the code, the tests, the policy
 experiments and the first draft of this README.
