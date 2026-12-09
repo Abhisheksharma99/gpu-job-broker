@@ -59,7 +59,10 @@ def plan(
 
         node = _best_fit(job, fleet)
         if node is None:
-            node_type = _type_to_launch(job, fleet, settings, unavailable)
+            if not _may_launch(team, fleet, settings):
+                continue
+            waiting = job.gpus + sum(later.gpus for later in queues.get(team, ()))
+            node_type = _node_type(job, waiting, fleet, unavailable)
             if node_type is None:
                 continue
             node = Capacity(None, team, node_type.gpus, node_type.gpus, ready=False)
@@ -106,13 +109,15 @@ def _best_fit(job: Job, fleet: list[Capacity]) -> Capacity | None:
     return min(candidates, key=lambda node: (not node.ready, node.free), default=None)
 
 
-def _type_to_launch(
-    job: Job, fleet: list[Capacity], settings: Settings, unavailable: Collection[str]
-) -> NodeType | None:
-    """The node type to launch for this job, or None if a launch is not allowed right now."""
+def _may_launch(team: str, fleet: list[Capacity], settings: Settings) -> bool:
     if len(fleet) >= settings.max_nodes:
-        return None
-    if sum(node.team == job.team for node in fleet) >= settings.max_nodes_per_team:
-        return None
+        return False
+    return sum(node.team == team for node in fleet) < settings.max_nodes_per_team
+
+
+def _node_type(
+    job: Job, waiting: int, fleet: list[Capacity], unavailable: Collection[str]
+) -> NodeType | None:
+    """The node type to launch for this job, or None if the provider cannot supply it now."""
     smallest_fit = next(t for t in NODE_TYPES if t.gpus >= job.gpus)
     return None if smallest_fit.name in unavailable else smallest_fit
