@@ -40,15 +40,17 @@ def plan(
     fleet: list[Capacity],
     settings: Settings,
     unavailable: Collection[str] = (),
+    now: int = 0,
 ) -> Plan:
     """Decide which queued jobs start where and which nodes to launch.
 
     `jobs` is every unfinished job, queued or running. `fleet` is every node that is alive.
-    `unavailable` names node types the provider has recently refused. A queued job with no
-    place to go is left out of the plan and stays queued.
+    `unavailable` names node types the provider has recently refused. `now` is only used to
+    see how long each job has waited. A queued job with no place to go is left out of the
+    plan and stays queued.
     """
     fleet = [replace(node) for node in fleet]
-    queues = _team_queues(job for job in jobs if job.status == QUEUED)
+    queues = _team_queues((job for job in jobs if job.status == QUEUED), now, settings.priority_aging)
     sizes: dict[str, list[int]] = {}
     for job in jobs:
         sizes.setdefault(job.team, []).append(job.gpus)
@@ -76,10 +78,18 @@ def plan(
     return Plan(starts, launches)
 
 
-def _team_queues(queued: Iterable[Job]) -> dict[str, deque[Job]]:
-    """Each team's queued jobs in that team's own order: priority first, then age."""
+def _team_queues(queued: Iterable[Job], now: int, aging: int) -> dict[str, deque[Job]]:
+    """Each team's queued jobs in that team's own order: priority first, then age.
+
+    A job moves up one priority level for every `aging` seconds it has waited, so a team's
+    low-priority work cannot be starved for ever by a steady stream of its high-priority work.
+    """
+
+    def rank(job: Job) -> int:
+        return max(0, _RANK[job.priority] - (now - job.submitted_at) // aging)
+
     queues: dict[str, deque[Job]] = {}
-    for job in sorted(queued, key=lambda j: (_RANK[j.priority], j.submitted_at, j.id)):
+    for job in sorted(queued, key=lambda j: (rank(j), j.submitted_at, j.id)):
         queues.setdefault(job.team, deque()).append(job)
     return queues
 

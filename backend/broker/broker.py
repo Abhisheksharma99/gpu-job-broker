@@ -237,7 +237,9 @@ class Broker:
         # Apply the plan until the provider refuses a launch, then plan again with that type
         # marked unavailable. Each refusal rules out one more type, so this ends quickly.
         while True:
-            decisions = plan(self._unfinished(), self._fleet(), self._settings, self._types_backing_off(now))
+            decisions = plan(
+                self._unfinished(), self._fleet(), self._settings, self._types_backing_off(now), now
+            )
             for job_id, node_id in decisions.starts:
                 self._start(job_id, node_id, now)
             if all(self._launch(team, node_type, now) for team, node_type in decisions.launches):

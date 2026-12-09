@@ -34,6 +34,7 @@ class Settings:
     # Policy: ours to choose. The README explains each value.
     queue_order: str = "fair"  # "fair" = least-served team first, "fifo" = one global queue
     max_nodes_per_team: int = 8
+    priority_aging: int = 60 * MINUTE  # a waiting job moves up one priority level per this long
     idle_timeout: int = 5 * MINUTE
     launch_timeout: int = 9 * MINUTE
     backoff_base: int = 1 * MINUTE

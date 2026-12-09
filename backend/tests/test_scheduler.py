@@ -138,6 +138,18 @@ def test_within_a_team_priority_comes_before_age():
     assert result.starts == [(3, "a")]
 
 
+def test_a_job_moves_up_one_priority_level_for_each_hour_it_has_waited():
+    old_low, fresh_high = job(1, priority="low", at=0), job(2, priority="high", at=7000)
+    one_free_gpu = [node("a", gpus=1)]
+
+    assert plan([old_low, fresh_high], one_free_gpu, SETTINGS, now=7100).starts == [
+        (2, "a")
+    ]  # low is now normal
+    assert plan([old_low, fresh_high], one_free_gpu, SETTINGS, now=7300).starts == [
+        (1, "a")
+    ]  # two hours: high, and older
+
+
 def last_slot_contest() -> tuple[list[Job], list[Capacity]]:
     """Nine nodes are taken. Vision (4 nodes) and nlp (none) each want the tenth."""
     fleet = [node(f"v{i}", team="vision", free=0) for i in range(4)]
