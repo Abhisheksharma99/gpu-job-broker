@@ -171,6 +171,7 @@ def test_stats_show_queue_depth_longest_wait_and_provider_trouble(client, sim, m
     stats = client.get("/stats").json()
     assert stats["jobs"] == {"queued": 1, "running": 0, "succeeded": 0, "failed": 0, "cancelled": 0}
     assert stats["longest_wait_seconds"] == 120
+    assert stats["max_nodes"] == 10
     assert stats["launch_backoff"] == {"gpu-m": "1970-01-01T00:03:00Z"}
     assert client.get("/healthz").json() == {"status": "ok"}
 

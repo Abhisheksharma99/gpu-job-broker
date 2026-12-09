@@ -96,6 +96,7 @@ class AdvanceIn(BaseModel):
 
 class StatsOut(BaseModel):
     now: datetime
+    max_nodes: int
     jobs: dict[JobStatus, int]
     longest_wait_seconds: int = Field(description="how long the oldest queued job has been waiting")
     launch_backoff: dict[str, datetime] = Field(
@@ -257,6 +258,7 @@ def create_app(sim: Simulation | None = None) -> FastAPI:
             now = sim.clock.now()
         return StatsOut(
             now=_time(now),
+            max_nodes=sim.settings.max_nodes,
             jobs=numbers["jobs"],
             longest_wait_seconds=numbers["longest_wait_seconds"],
             launch_backoff={name: _time(at) for name, at in numbers["launch_backoff"].items()},
