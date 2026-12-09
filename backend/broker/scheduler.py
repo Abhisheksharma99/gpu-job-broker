@@ -9,7 +9,7 @@ made again on the next pass.
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 
 from .config import NODE_TYPES, PRIORITIES, NodeType, Settings
@@ -76,7 +76,7 @@ def plan(
     return Plan(starts, launches)
 
 
-def _team_queues(queued) -> dict[str, deque[Job]]:
+def _team_queues(queued: Iterable[Job]) -> dict[str, deque[Job]]:
     """Each team's queued jobs in that team's own order: priority first, then age."""
     queues: dict[str, deque[Job]] = {}
     for job in sorted(queued, key=lambda j: (_RANK[j.priority], j.submitted_at, j.id)):

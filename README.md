@@ -331,8 +331,8 @@ In the order I would do them:
 
 ## Time and AI use
 
-- Started 2026-12-09 17:15 IST, finished the same day at about 20:15 IST: three hours of working
-  time in one sitting, almost all of it with an AI tool doing the typing.
+- One sitting on 2026-12-09, from about 17:25 to 20:05 IST: roughly 2 hours 40 minutes, almost all
+  of it with an AI tool doing the typing.
 - **AI use.** I built this with Claude Code (Anthropic's Claude). It profiled the trace, wrote the
   code and the tests, ran the sizing and fairness experiments, proposed the design decisions above,
   and drafted this README. The commit messages carry its co-author line.

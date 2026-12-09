@@ -38,7 +38,10 @@ class TraceRow:
 
     @property
     def key(self) -> str:
-        """Identical rows get the same key, so a repeated row is treated as a client retry."""
+        """Identical rows get the same key, so a repeated row is treated as a client retry.
+
+        The team is not part of the key because the broker already keeps keys per team.
+        """
         return (
             f"trace/{self.submitted_at}/{self.gpus}/{self.estimated_seconds}"
             f"/{self.actual_seconds}/{self.priority}/{self.outcome}"
