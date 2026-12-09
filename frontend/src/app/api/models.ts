@@ -15,6 +15,8 @@ export interface Job {
   submitted_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** Times the job lost its node and went back to the queue. */
+  interruptions: number;
 }
 
 export interface JobPage {
@@ -36,7 +38,10 @@ export interface FleetNode {
   gpus: number;
   used_gpus: number;
   price_per_hour: number;
+  interruptible: boolean;
   status: 'launching' | 'ready' | 'terminated';
+  /** The provider is about to take the node back. */
+  draining: boolean;
   launched_at: string;
   ready_at: string | null;
   idle_since: string | null;

@@ -45,6 +45,9 @@
             <td class="num">{{ job.gpus }}</td>
             <td>
               <span class="priority" [class]="job.priority">{{ job.priority }}</span>
+              @if (job.interruptions > 0) {
+                <span class="tag" title="Lost its node and started again">re-run</span>
+              }
             </td>
             @if (tab() === 'finished') {
               <td>

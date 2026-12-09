@@ -41,6 +41,18 @@ describe('NodesPanel', () => {
     expect(states).toEqual(['3 of 4 busy', 'booting for 3m', 'idle for 1m']);
   });
 
+  it('marks interruptible nodes and says when one is being taken back', async () => {
+    const element = await render([
+      node({ id: 'a' }),
+      node({ id: 'b', interruptible: true, price_per_hour: 1.575 }),
+      node({ id: 'c', interruptible: true, draining: true }),
+    ]);
+    const rows = [...element.querySelectorAll('li')];
+
+    expect(rows.map((row) => row.querySelector('.tag') !== null)).toEqual([false, true, true]);
+    expect(rows[2].querySelector('.state')?.textContent?.trim()).toBe('being taken back');
+  });
+
   it('shows how much of the node limit is used and what the fleet costs per hour', async () => {
     const element = await render([
       node(),

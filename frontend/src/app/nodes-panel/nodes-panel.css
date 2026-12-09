@@ -38,7 +38,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.idle .state {
+.idle .state,
+.leaving .state {
   color: var(--warn);
 }
 

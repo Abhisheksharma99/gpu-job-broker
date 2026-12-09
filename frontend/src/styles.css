@@ -166,6 +166,16 @@ tbody tr:last-child th {
   color: var(--muted);
 }
 
+.tag {
+  margin-left: 0.25rem;
+  padding: 0 0.3125rem;
+  border: 1px solid var(--warn);
+  border-radius: 3px;
+  color: var(--warn);
+  font-family: inherit;
+  font-size: 0.6875rem;
+}
+
 .empty {
   margin: 0;
   padding: 1.25rem 0;

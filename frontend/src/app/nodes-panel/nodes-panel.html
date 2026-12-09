@@ -10,11 +10,20 @@
 } @else {
   <ul class="nodes" aria-labelledby="nodes-title">
     @for (node of nodes(); track node.id) {
-      <li [class.booting]="node.status === 'launching'" [class.idle]="node.idle_since">
+      <li
+        [class.booting]="node.status === 'launching'"
+        [class.idle]="node.idle_since"
+        [class.leaving]="node.draining"
+      >
         <span class="team">
           <span class="dot" [style.background]="teamColour(node.team)"></span>{{ node.team }}
         </span>
-        <span class="mono id">{{ node.id }} · {{ node.type }}</span>
+        <span class="mono id">
+          {{ node.id }} · {{ node.type }}
+          @if (node.interruptible) {
+            <span class="tag" title="Interruptible: 35% of the price, can be taken back">int</span>
+          }
+        </span>
         <span
           class="gpus"
           role="img"

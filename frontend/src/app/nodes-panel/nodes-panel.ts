@@ -26,6 +26,9 @@ export class NodesPanel {
   }
 
   protected state(node: FleetNode): string {
+    if (node.draining) {
+      return 'being taken back';
+    }
     if (node.status === 'launching') {
       return `booting for ${this.since(node.launched_at)}`;
     }

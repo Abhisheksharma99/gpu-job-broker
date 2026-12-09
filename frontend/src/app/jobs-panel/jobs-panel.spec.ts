@@ -42,6 +42,15 @@ describe('JobsPanel', () => {
     expect(fixture.nativeElement.querySelector('td.late')).not.toBeNull();
   });
 
+  it('marks a job that lost its node and had to start again', async () => {
+    const fixture = await render(page([job({ id: 1 }), job({ id: 2, interruptions: 1 })]));
+    const tags = [...fixture.nativeElement.querySelectorAll('tbody tr')].map(
+      (row) => (row as HTMLElement).querySelector('.tag')?.textContent ?? null,
+    );
+
+    expect(tags).toEqual([null, 're-run']);
+  });
+
   it('shows wait, run time and result for a finished job', async () => {
     const finished = job({
       status: 'failed',

@@ -17,6 +17,7 @@ export function job(overrides: Partial<Job> = {}): Job {
     submitted_at: '2025-03-05T06:08:00Z',
     started_at: null,
     finished_at: null,
+    interruptions: 0,
     ...overrides,
   };
 }
@@ -29,7 +30,9 @@ export function node(overrides: Partial<FleetNode> = {}): FleetNode {
     gpus: 4,
     used_gpus: 3,
     price_per_hour: 4.5,
+    interruptible: false,
     status: 'ready',
+    draining: false,
     launched_at: '2025-03-05T06:00:00Z',
     ready_at: '2025-03-05T06:05:00Z',
     idle_since: null,
