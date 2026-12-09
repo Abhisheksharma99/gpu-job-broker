@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# SQLite files created at runtime
+*.db
+*.db-wal
+*.db-shm
+
+# Angular
+node_modules/
+dist/
+.angular/
+
+.DS_Store
