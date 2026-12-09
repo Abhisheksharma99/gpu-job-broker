@@ -1,0 +1,95 @@
+<header class="panel-header">
+  <h2 id="jobs-title">Jobs</h2>
+  <div class="tabs" role="group" aria-label="Which jobs to show">
+    @for (name of tabs; track name) {
+      <button type="button" [attr.aria-pressed]="tab() === name" (click)="tabChange.emit(name)">
+        {{ name }} <span class="count">{{ counts()[name] }}</span>
+      </button>
+    }
+  </div>
+</header>
+
+@if (jobs().items.length === 0) {
+  <p class="empty">No {{ tab() }} jobs.</p>
+} @else {
+  <div class="scroll">
+    <table aria-labelledby="jobs-title">
+      <thead>
+        <tr>
+          <th scope="col" class="num">ID</th>
+          <th scope="col">Team</th>
+          <th scope="col" class="num">GPUs</th>
+          <th scope="col">Priority</th>
+          @if (tab() === 'finished') {
+            <th scope="col">Result</th>
+          }
+          <th scope="col">Submitted (UTC)</th>
+          <th scope="col" class="num">{{ tab() === 'queued' ? 'Waiting' : 'Waited' }}</th>
+          @if (tab() !== 'queued') {
+            <th scope="col" class="num">{{ tab() === 'running' ? 'Running' : 'Ran' }}</th>
+            <th scope="col">Node</th>
+          }
+          <th scope="col" class="num">Estimate</th>
+          @if (tab() !== 'finished') {
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (job of jobs().items; track job.id) {
+          <tr>
+            <td class="num">{{ job.id }}</td>
+            <td>
+              <span class="dot" [style.background]="teamColour(job.team)"></span>{{ job.team }}
+            </td>
+            <td class="num">{{ job.gpus }}</td>
+            <td>
+              <span class="priority" [class]="job.priority">{{ job.priority }}</span>
+            </td>
+            @if (tab() === 'finished') {
+              <td>
+                <span class="status" [class]="job.status">{{ job.status }}</span>
+              </td>
+            }
+            <td>{{ job.submitted_at | date: 'EEE HH:mm:ss' : 'UTC' }}</td>
+            <td class="num" [class.late]="tab() === 'queued' && waited(job) > 600">
+              {{ waited(job) | duration }}
+            </td>
+            @if (tab() !== 'queued') {
+              <td class="num">
+                @if (ran(job); as seconds) {
+                  {{ seconds | duration }}
+                } @else {
+                  –
+                }
+              </td>
+              <td class="mono">{{ job.node_id ?? '–' }}</td>
+            }
+            <td class="num">{{ job.estimated_minutes * 60 | duration }}</td>
+            @if (tab() !== 'finished') {
+              <td class="actions">
+                <button type="button" class="link" (click)="cancel.emit(job.id)">
+                  Cancel<span class="visually-hidden"> job {{ job.id }}</span>
+                </button>
+              </td>
+            }
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <footer class="pager">
+    <span>{{ firstRow() }}–{{ lastRow() }} of {{ jobs().total }}</span>
+    <button type="button" [disabled]="page() === 0" (click)="pageChange.emit(page() - 1)">
+      Previous
+    </button>
+    <button
+      type="button"
+      [disabled]="page() + 1 >= pageCount()"
+      (click)="pageChange.emit(page() + 1)"
+    >
+      Next
+    </button>
+  </footer>
+}

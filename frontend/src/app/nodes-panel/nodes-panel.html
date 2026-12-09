@@ -1,0 +1,31 @@
+<header class="panel-header">
+  <h2 id="nodes-title">Nodes</h2>
+  <span class="summary">
+    {{ nodes().length }} of {{ maxNodes() }} alive · {{ hourlyRate() | currency: 'USD' }}/h
+  </span>
+</header>
+
+@if (nodes().length === 0) {
+  <p class="empty">No nodes are alive, so nothing is being billed.</p>
+} @else {
+  <ul class="nodes" aria-labelledby="nodes-title">
+    @for (node of nodes(); track node.id) {
+      <li [class.booting]="node.status === 'launching'" [class.idle]="node.idle_since">
+        <span class="team">
+          <span class="dot" [style.background]="teamColour(node.team)"></span>{{ node.team }}
+        </span>
+        <span class="mono id">{{ node.id }} · {{ node.type }}</span>
+        <span
+          class="gpus"
+          role="img"
+          [attr.aria-label]="node.used_gpus + ' of ' + node.gpus + ' GPUs busy'"
+        >
+          @for (busy of slots(node); track $index) {
+            <span class="gpu" [class.busy]="busy" [style.--team]="teamColour(node.team)"></span>
+          }
+        </span>
+        <span class="state">{{ state(node) }}</span>
+      </li>
+    }
+  </ul>
+}

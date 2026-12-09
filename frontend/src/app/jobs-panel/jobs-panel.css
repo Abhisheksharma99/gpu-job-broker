@@ -1,0 +1,43 @@
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.tabs button {
+  text-transform: capitalize;
+}
+
+.tabs button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.count {
+  margin-left: 0.25rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.late {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.priority.high {
+  font-weight: 600;
+}
+
+.priority.low {
+  color: var(--muted);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}

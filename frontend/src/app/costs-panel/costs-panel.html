@@ -1,0 +1,70 @@
+<header class="panel-header">
+  <h2 id="costs-title">Cost by team</h2>
+  <label class="window">
+    <span class="visually-hidden">Time window</span>
+    <select [value]="window()" (change)="choose($event)">
+      @for (option of windows; track option.value) {
+        <option [value]="option.value" [selected]="option.value === window()">
+          {{ option.label }}
+        </option>
+      }
+    </select>
+  </label>
+</header>
+
+@if (report().teams.length === 0) {
+  <p class="empty">Nothing has been billed in this window.</p>
+} @else {
+  <div class="scroll">
+    <table aria-labelledby="costs-title">
+      <thead>
+        <tr>
+          <th scope="col">Team</th>
+          <th scope="col" class="num">GPU-hours</th>
+          <th scope="col" class="num">Used</th>
+          <th scope="col" class="num">Idle</th>
+          <th scope="col" class="num">Total</th>
+          <th scope="col" class="num">Idle share</th>
+          <th scope="col" class="bar-col">
+            <span class="key used"></span>used <span class="key idle"></span>idle
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (team of report().teams; track team.team) {
+          <tr>
+            <th scope="row">
+              <span class="dot" [style.background]="teamColour(team.team)"></span>{{ team.team }}
+            </th>
+            <td class="num">{{ team.gpu_hours | number: '1.1-1' }}</td>
+            <td class="num">{{ team.usage_cost | currency: 'USD' }}</td>
+            <td class="num">{{ team.idle_cost | currency: 'USD' }}</td>
+            <td class="num strong">{{ team.total_cost | currency: 'USD' }}</td>
+            <td class="num">{{ idleShare(team) | percent }}</td>
+            <td class="bar-col">
+              <span class="bar" aria-hidden="true">
+                <span class="used" [style.width]="width(team.usage_cost)"></span>
+                <span class="idle" [style.width]="width(team.idle_cost)"></span>
+              </span>
+            </td>
+          </tr>
+        }
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">All teams</th>
+          <td class="num">{{ report().total.gpu_hours | number: '1.1-1' }}</td>
+          <td class="num">{{ report().total.usage_cost | currency: 'USD' }}</td>
+          <td class="num">{{ report().total.idle_cost | currency: 'USD' }}</td>
+          <td class="num strong">{{ report().total.total_cost | currency: 'USD' }}</td>
+          <td class="num">{{ idleShare(report().total) | percent }}</td>
+          <td class="bar-col"></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  <p class="note">
+    A node only ever serves one team, so its whole bill goes to that team. “Idle” is the part no job
+    was using: boot time, empty GPUs and the wait before the node is given back.
+  </p>
+}

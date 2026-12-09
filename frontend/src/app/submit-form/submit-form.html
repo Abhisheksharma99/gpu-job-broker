@@ -1,0 +1,62 @@
+<header class="panel-header">
+  <h2>Submit a job</h2>
+</header>
+
+<form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+  <label class="wide">
+    Team
+    <input
+      type="text"
+      formControlName="team"
+      placeholder="vision"
+      autocomplete="off"
+      [attr.aria-invalid]="form.controls.team.touched && form.controls.team.invalid"
+      aria-describedby="team-help"
+    />
+    <small
+      id="team-help"
+      [class.invalid]="form.controls.team.touched && form.controls.team.invalid"
+    >
+      Lower-case letters, digits, “-” and “_”.
+    </small>
+  </label>
+
+  <label>
+    GPUs
+    <select formControlName="gpus">
+      @for (size of sizes; track size) {
+        <option [ngValue]="size">{{ size }}</option>
+      }
+    </select>
+  </label>
+
+  <label>
+    Priority
+    <select formControlName="priority">
+      @for (priority of priorities; track priority) {
+        <option [ngValue]="priority">{{ priority }}</option>
+      }
+    </select>
+  </label>
+
+  <label class="wide">
+    Estimated minutes
+    <input
+      type="number"
+      formControlName="estimated_minutes"
+      min="1"
+      [attr.aria-invalid]="form.controls.estimated_minutes.invalid"
+    />
+  </label>
+
+  <div class="wide submit-row">
+    <button type="submit" class="primary" [disabled]="sending()">
+      {{ sending() ? 'Submitting…' : 'Submit job' }}
+    </button>
+    @if (result(); as outcome) {
+      <span [class.ok]="outcome.ok" [class.invalid]="!outcome.ok" role="status">
+        {{ outcome.text }}
+      </span>
+    }
+  </div>
+</form>

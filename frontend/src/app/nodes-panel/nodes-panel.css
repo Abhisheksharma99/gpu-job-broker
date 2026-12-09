@@ -1,0 +1,70 @@
+.summary {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nodes {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nodes li {
+  display: grid;
+  grid-template-columns: 5rem 8.75rem minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+}
+
+.nodes li.booting {
+  border-style: dashed;
+}
+
+.id,
+.state {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.state {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.idle .state {
+  color: var(--warn);
+}
+
+.gpus {
+  display: flex;
+  gap: 3px;
+}
+
+.gpu {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--team);
+  border-radius: 3px;
+}
+
+.gpu.busy {
+  background: var(--team);
+}
+
+.booting .gpu {
+  border-style: dotted;
+  opacity: 0.6;
+}
+
+@media (max-width: 560px) {
+  .nodes li {
+    grid-template-columns: 1fr 1fr;
+  }
+}

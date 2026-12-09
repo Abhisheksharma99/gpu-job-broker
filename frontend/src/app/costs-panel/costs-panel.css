@@ -1,0 +1,52 @@
+tbody th,
+tfoot th {
+  font-weight: 500;
+  text-align: left;
+}
+
+tfoot td,
+tfoot th {
+  border-top: 2px solid var(--border);
+  border-bottom: 0;
+}
+
+.strong {
+  font-weight: 600;
+}
+
+.bar-col {
+  width: 28%;
+  min-width: 7rem;
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.bar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.used {
+  background: var(--accent);
+}
+
+.idle {
+  background: var(--idle);
+}
+
+.key {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 0.25rem 0 0.5rem;
+  border-radius: 2px;
+}
+
+.note {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
