@@ -2,8 +2,9 @@
 
     uvicorn --factory broker.api:create_app
 
-BROKER_DB names the SQLite file (default broker.db) and BROKER_IDLE_MINUTES overrides the
-idle timeout. Interactive documentation is served at /docs.
+Environment: BROKER_DB names the SQLite file (default broker.db), BROKER_IDLE_MINUTES
+overrides the idle timeout, and BROKER_UI_DIR points at a built copy of the page to serve
+alongside the API. Interactive documentation is served at /docs.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, Query, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .broker import IdempotencyConflict, InvalidJob, InvalidTransition, JobNotFound
@@ -171,9 +173,10 @@ def _settings_from_env() -> Settings:
     return settings
 
 
-def create_app(sim: Simulation | None = None) -> FastAPI:
+def create_app(sim: Simulation | None = None, ui_dir: str | None = None) -> FastAPI:
     if sim is None:
         sim = Simulation(os.environ.get("BROKER_DB", "broker.db"), _settings_from_env())
+        ui_dir = os.environ.get("BROKER_UI_DIR")
 
     app = FastAPI(title="Shared GPU Job Broker", version="1.0")
 
@@ -313,4 +316,11 @@ def create_app(sim: Simulation | None = None) -> FastAPI:
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    return app
+    if ui_dir is None:
+        return app
+
+    # One process for both: the page at /, and the API under /api, where the page looks for it.
+    site = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    site.mount("/api", app)
+    site.mount("/", StaticFiles(directory=ui_dir, html=True))
+    return site

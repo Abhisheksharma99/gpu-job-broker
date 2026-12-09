@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/.venv
+**/dist
+**/.angular
+**/__pycache__
+**/*.db
+**/*.db-wal
+**/*.db-shm

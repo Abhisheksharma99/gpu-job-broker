@@ -1,7 +1,7 @@
 PYTHON ?= python3
 VENV := backend/.venv
 
-.PHONY: install test lint replay api demo ui
+.PHONY: install test lint replay api demo ui image
 
 install: $(VENV) frontend/node_modules
 
@@ -41,3 +41,8 @@ demo: $(VENV)
 # The page on http://localhost:4200. It expects the API on port 8000.
 ui: frontend/node_modules
 	cd frontend && npx ng serve
+
+# One container that serves the page and the API on http://localhost:8000.
+image:
+	docker build -t gpu-job-broker .
+	docker run --rm -p 8000:8000 gpu-job-broker

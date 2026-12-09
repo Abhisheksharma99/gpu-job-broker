@@ -218,6 +218,16 @@ def test_metrics_are_served_in_prometheus_text_format(client):
         assert expected in lines
 
 
+def test_page_and_api_can_be_served_by_one_process(sim, tmp_path):
+    (tmp_path / "index.html").write_text("<title>GPU Job Broker</title>")
+    client = TestClient(create_app(sim, ui_dir=str(tmp_path)))
+
+    assert "GPU Job Broker" in client.get("/").text
+    assert client.post("/api/jobs", json=JOB).status_code == 201
+    assert client.get("/api/stats").json()["jobs"]["queued"] == 1
+    assert client.get("/api/docs").status_code == 200
+
+
 def test_state_survives_a_restart_of_the_service(tmp_path):
     path = str(tmp_path / "broker.db")
     first = Simulation(path, Settings())
