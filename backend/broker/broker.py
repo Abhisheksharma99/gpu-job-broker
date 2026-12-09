@@ -193,6 +193,25 @@ class Broker:
         self._schedule(now)
         self._reap_idle_nodes(now)
 
+    def adopt_provider_state(self) -> None:
+        """Compare our live nodes with the provider's and settle any difference. Run at start-up.
+
+        With the fake provider the two cannot disagree, because a launch and our record of
+        it are written in one transaction. With a real provider they can: a crash between
+        the two leaves a node that bills us and that we do not know about, and a node can
+        disappear while we are down.
+        """
+        now = self._clock.now()
+        theirs = self._provider.alive()
+        ours = {node.id for node in self.list_nodes()}
+        for node_id in sorted(theirs - ours):
+            self._provider.terminate_node(node_id)
+            log.warning("terminated node %s, which the provider had and we did not know", node_id)
+        for node_id in sorted(ours - theirs):
+            self._lose_node(node_id, now, "lost")
+        if theirs != ours:
+            self.reconcile()
+
     def next_deadline(self) -> int | None:
         """The next moment reconcile() has something to do even if nothing else happens."""
         return self._conn.execute(

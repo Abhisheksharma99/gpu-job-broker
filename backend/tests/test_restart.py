@@ -71,6 +71,38 @@ def test_nodes_keep_billing_across_a_restart(tmp_path):
     assert sim.provider.invoice() == 8.50 * 2
 
 
+def test_node_the_provider_has_and_we_do_not_know_is_terminated_at_start_up(tmp_path):
+    path = str(tmp_path / "broker.db")
+    sim = Simulation(path, SETTINGS)
+    with sim.transaction():
+        sim.provider.launch_node("gpu-l")  # as if we crashed before recording the launch
+    sim.close()
+
+    sim = Simulation(path, SETTINGS)
+    assert sim.provider.alive() == set()
+    assert sim.provider.invoice() == 8.50 * 10 / 60  # the minimum charge, then nothing more
+
+
+def test_job_on_a_node_that_vanished_while_we_were_down_is_run_again(tmp_path):
+    path = str(tmp_path / "broker.db")
+    sim = Simulation(path, SETTINGS)
+    with sim.transaction():
+        job, _ = sim.broker.submit("vision", 1, HOUR)
+        sim.advance(20 * MINUTE)
+        assert sim.broker.get_job(job.id).status == "running"
+        sim.provider.terminate_node(sim.broker.get_job(job.id).node_id)  # behind the broker's back
+    sim.close()
+
+    sim = Simulation(path, SETTINGS)
+    requeued = sim.broker.get_job(job.id)
+    assert (requeued.status, requeued.interruptions) == ("queued", 1)
+    gone, replacement = sim.broker.list_nodes(include_terminated=True)
+    assert (gone.status, gone.end_reason, replacement.status) == ("terminated", "lost", "launching")
+    with sim.transaction():
+        sim.run_until_quiet()
+    assert sim.broker.get_job(job.id).status == "succeeded"
+
+
 def test_an_error_inside_a_command_leaves_no_partial_state(tmp_path):
     sim = Simulation(str(tmp_path / "broker.db"), SETTINGS)
     try:

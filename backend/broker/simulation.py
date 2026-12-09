@@ -33,6 +33,8 @@ class Simulation:
         self.provider = FakeProvider(self.conn, self.clock, self.settings)
         self.broker = Broker(self.conn, self.clock, self.provider, self.settings)
         self._lock = threading.RLock()
+        with self.transaction():
+            self.broker.adopt_provider_state()
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
