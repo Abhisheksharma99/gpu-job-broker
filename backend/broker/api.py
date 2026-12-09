@@ -45,6 +45,7 @@ class JobOut(BaseModel):
     submitted_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    interruptions: int = Field(description="times the job lost its node and went back to the queue")
 
 
 class JobPage(BaseModel):
@@ -63,7 +64,9 @@ class NodeOut(BaseModel):
     gpus: int
     used_gpus: int
     price_per_hour: float
+    interruptible: bool
     status: Literal["launching", "ready", "terminated"]
+    draining: bool = Field(description="the provider is about to take the node back")
     launched_at: datetime
     ready_at: datetime | None
     idle_since: datetime | None
@@ -128,6 +131,7 @@ def _job(job: Job) -> JobOut:
         submitted_at=_time(job.submitted_at),
         started_at=_time(job.started_at),
         finished_at=_time(job.finished_at),
+        interruptions=job.interruptions,
     )
 
 
@@ -139,7 +143,9 @@ def _node(node: Node) -> NodeOut:
         gpus=node.gpus,
         used_gpus=node.used_gpus,
         price_per_hour=node.price_per_hour,
+        interruptible=bool(node.interruptible),
         status=node.status,
+        draining=bool(node.draining),
         launched_at=_time(node.launched_at),
         ready_at=_time(node.ready_at),
         idle_since=_time(node.idle_since),

@@ -19,17 +19,19 @@ from .config import Settings
 
 _FOREVER = 2**62
 
-# A job's GPU time inside the window, priced at its node's rate per GPU.
+# GPU time inside the window, priced at the node's rate per GPU. It is summed over runs,
+# not jobs, so the time a job spent on a node that was taken away is counted and paid for.
 _USAGE = """
     SELECT j.team,
-           SUM(j.gpus * j.seconds) / 3600.0 AS gpu_hours,
-           SUM(j.gpus * j.seconds * n.price_per_hour / n.gpus) / 3600.0 AS usage_cost
+           SUM(j.gpus * r.seconds) / 3600.0 AS gpu_hours,
+           SUM(j.gpus * r.seconds * n.price_per_hour / n.gpus) / 3600.0 AS usage_cost
     FROM (
-        SELECT team, gpus, node_id,
-               MAX(0, MIN(COALESCE(finished_at, :now), :end) - MAX(started_at, :start)) AS seconds
-        FROM jobs WHERE started_at IS NOT NULL
-    ) j
-    JOIN nodes n ON n.id = j.node_id
+        SELECT job_id, node_id,
+               MAX(0, MIN(COALESCE(ended_at, :now), :end) - MAX(started_at, :start)) AS seconds
+        FROM runs
+    ) r
+    JOIN jobs j ON j.id = r.job_id
+    JOIN nodes n ON n.id = r.node_id
     GROUP BY j.team
 """
 

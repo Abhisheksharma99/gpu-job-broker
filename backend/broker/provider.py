@@ -32,10 +32,13 @@ class FakeProvider:
         self._settings = settings
         self._prices = {t.name: t.price_per_hour for t in NODE_TYPES}
 
-    def launch_node(self, node_type: str) -> str:
-        """Ask for a node. Billing starts now; it becomes ready (or fails) later."""
+    def launch_node(self, node_type: str, interruptible: bool = False) -> str:
+        """Ask for a node. Billing starts now; it becomes ready (or fails) later.
+
+        An interruptible node costs a fraction of the price and can be taken back.
+        """
         now = self._clock.now()
-        if self._in_outage(node_type, now):
+        if self._in_outage(node_type, interruptible, now):
             raise CapacityUnavailable(node_type)
         alive, launched = self._conn.execute(
             "SELECT COALESCE(SUM(state IN ('launching', 'ready')), 0), COUNT(*) FROM provider_nodes"
@@ -47,17 +50,24 @@ class FakeProvider:
         rng = self._rng("launch", sequence)
         is_dud = rng.random() < self._settings.dud_rate
         boot = rng.randint(*self._settings.boot_seconds)
+        price = self._prices[node_type]
+        reclaim_at = None
+        if interruptible:
+            price *= self._settings.interruptible_price
+            # A constant chance per hour of being taken back: an exponential lifetime.
+            reclaim_at = now + int(rng.expovariate(self._settings.reclaim_rate) * HOUR)
         node_id = f"node-{sequence:04d}"
         self._conn.execute(
-            "INSERT INTO provider_nodes (id, type, price_per_hour, state, launched_at, ready_at, fails_at)"
-            " VALUES (?, ?, ?, 'launching', ?, ?, ?)",
+            "INSERT INTO provider_nodes (id, type, price_per_hour, state, launched_at, ready_at, fails_at,"
+            " reclaim_at) VALUES (?, ?, ?, 'launching', ?, ?, ?, ?)",
             (
                 node_id,
                 node_type,
-                self._prices[node_type],
+                price,
                 now,
                 None if is_dud else now + boot,
                 now + self._settings.dud_reported_after if is_dud else None,
+                reclaim_at,
             ),
         )
         return node_id
@@ -71,15 +81,20 @@ class FakeProvider:
         )
 
     def poll(self) -> list[tuple[str, str]]:
-        """Return (node_id, "ready" | "failed") for launches that have resolved since the last poll."""
+        """What has happened to our nodes since the last poll, oldest first.
+
+        Each item is (node_id, event). The events are "ready" and "failed" for a launch, and
+        "notice" then "reclaimed" for an interruptible node that is being taken back.
+        """
         now = self._clock.now()
+        events = []
+
         resolved = self._conn.execute(
             "SELECT id, ready_at IS NOT NULL AS booted FROM provider_nodes"
             " WHERE state = 'launching' AND COALESCE(ready_at, fails_at) <= ?"
             " ORDER BY COALESCE(ready_at, fails_at), id",
             (now,),
         ).fetchall()
-        events = []
         for row in resolved:
             if row["booted"]:
                 self._conn.execute("UPDATE provider_nodes SET state = 'ready' WHERE id = ?", (row["id"],))
@@ -90,13 +105,42 @@ class FakeProvider:
                     (row["id"],),
                 )
                 events.append((row["id"], "failed"))
+
+        going = self._conn.execute(
+            "SELECT id, reclaim_at, notified FROM provider_nodes"
+            " WHERE state IN ('launching', 'ready') AND reclaim_at - ? <= ? ORDER BY reclaim_at, id",
+            (self._settings.reclaim_notice, now),
+        ).fetchall()
+        for row in going:
+            if not row["notified"]:
+                self._conn.execute("UPDATE provider_nodes SET notified = 1 WHERE id = ?", (row["id"],))
+                events.append((row["id"], "notice"))
+            if row["reclaim_at"] <= now:
+                self._conn.execute(
+                    "UPDATE provider_nodes SET state = 'reclaimed', ended_at = reclaim_at WHERE id = ?",
+                    (row["id"],),
+                )
+                events.append((row["id"], "reclaimed"))
         return events
 
     def next_event_at(self) -> int | None:
-        """When the next launch resolves. Only the simulation loop may look at this."""
+        """When poll() will next have something to report. Only the simulation loop may look."""
         return self._conn.execute(
-            "SELECT MIN(COALESCE(ready_at, fails_at)) FROM provider_nodes WHERE state = 'launching'"
+            """
+            SELECT MIN(at) FROM (
+                SELECT COALESCE(ready_at, fails_at) AS at FROM provider_nodes WHERE state = 'launching'
+                UNION ALL
+                SELECT CASE WHEN notified THEN reclaim_at ELSE reclaim_at - :notice END
+                  FROM provider_nodes WHERE state IN ('launching', 'ready') AND reclaim_at IS NOT NULL
+            )
+            """,
+            {"notice": self._settings.reclaim_notice},
         ).fetchone()[0]
+
+    def alive(self) -> set[str]:
+        """Ids of the nodes the provider considers ours and running."""
+        rows = self._conn.execute("SELECT id FROM provider_nodes WHERE state IN ('launching', 'ready')")
+        return {row["id"] for row in rows}
 
     def invoice(self) -> float:
         """Everything owed so far: per second from launch, with the minimum charge per node."""
@@ -107,13 +151,15 @@ class FakeProvider:
             {"now": self._clock.now(), "min_billing": self._settings.min_billing},
         ).fetchone()[0]
 
-    def _in_outage(self, node_type: str, now: int) -> bool:
+    def _in_outage(self, node_type: str, interruptible: bool, now: int) -> bool:
         """Capacity outages are windows of time, so failed launches arrive in bursts.
 
-        Each (node type, hour) independently contains an outage with probability outage_rate.
+        Each (market, hour) independently contains an outage with probability outage_rate,
+        where a market is a node type, normal or interruptible.
         """
+        market = f"{node_type}/interruptible" if interruptible else node_type
         hour = now // HOUR
-        rng = self._rng("outage", node_type, hour)
+        rng = self._rng("outage", market, hour)
         if rng.random() >= self._settings.outage_rate:
             return False
         shortest, longest = self._settings.outage_seconds

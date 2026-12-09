@@ -6,6 +6,7 @@ import pytest
 
 from broker.broker import IdempotencyConflict, InvalidJob, InvalidTransition, JobNotFound
 from broker.config import HOUR, MINUTE
+from broker.costs import cost_report
 from broker.simulation import Simulation
 
 BOOT = 5 * MINUTE  # the calm provider's fixed boot time
@@ -254,7 +255,7 @@ def test_launch_that_never_becomes_ready_is_replaced(calm):
 
 def test_capacity_outage_delays_the_job_but_the_broker_keeps_working(sim, monkeypatch):
     outage_ends = 20 * MINUTE
-    monkeypatch.setattr(sim.provider, "_in_outage", lambda node_type, now: now < outage_ends)
+    monkeypatch.setattr(sim.provider, "_in_outage", lambda node_type, interruptible, now: now < outage_ends)
 
     blocked, _ = sim.broker.submit("vision", 1, HOUR)
     assert status(sim, blocked.id) == "queued" and alive(sim) == []
@@ -273,7 +274,7 @@ def test_capacity_outage_delays_the_job_but_the_broker_keeps_working(sim, monkey
 def test_refused_launches_back_off_exponentially(sim, monkeypatch):
     attempts = []
 
-    def always_out(node_type, now):
+    def always_out(node_type, interruptible, now):
         attempts.append(now // MINUTE)
         return True
 
@@ -285,10 +286,88 @@ def test_refused_launches_back_off_exponentially(sim, monkeypatch):
 
 
 def test_outage_of_one_type_does_not_block_another(sim, monkeypatch):
-    monkeypatch.setattr(sim.provider, "_in_outage", lambda node_type, now: node_type == "gpu-s")
+    monkeypatch.setattr(
+        sim.provider, "_in_outage", lambda node_type, interruptible, now: node_type == "gpu-s"
+    )
     small, _ = sim.broker.submit("vision", 1, HOUR)
     large, _ = sim.broker.submit("speech", 8, HOUR)
 
     sim.advance(BOOT)
     assert status(sim, large.id) == "running"
     assert status(sim, small.id) == "queued"
+
+
+# Interruptible nodes ----------------------------------------------------------
+
+
+def cheap_for_low(calm) -> Simulation:
+    return Simulation(":memory:", replace(calm, interruptible_priorities=("low",)))
+
+
+def take_back_at(sim: Simulation, when: int) -> None:
+    """Fix the moment the provider reclaims the interruptible nodes that exist now."""
+    sim.conn.execute("UPDATE provider_nodes SET reclaim_at = ? WHERE reclaim_at IS NOT NULL", (when,))
+
+
+def test_low_priority_job_runs_on_an_interruptible_node_at_35_percent(calm):
+    sim = cheap_for_low(calm)
+    sim.broker.submit("vision", 4, HOUR, "low")
+    sim.broker.submit("nlp", 4, HOUR, "normal")
+    cheap, normal = sim.broker.list_nodes()
+
+    assert (cheap.team, cheap.interruptible, cheap.price_per_hour) == (
+        "vision",
+        1,
+        pytest.approx(4.50 * 0.35),
+    )
+    assert (normal.team, normal.interruptible, normal.price_per_hour) == ("nlp", 0, 4.50)
+
+
+def test_job_on_a_reclaimed_node_goes_back_to_the_queue_and_reruns_on_a_normal_node(calm):
+    sim = cheap_for_low(calm)
+    job, _ = sim.broker.submit("vision", 1, HOUR, "low")
+    take_back_at(sim, 40 * MINUTE)
+
+    sim.advance(38 * MINUTE)  # the notice: the job keeps running, but the node takes nothing new
+    assert status(sim, job.id) == "running" and sim.broker.list_nodes()[0].draining
+    second, _ = sim.broker.submit("vision", 1, HOUR, "low")
+    assert sim.broker.get_job(second.id).node_id is None
+
+    sim.advance(2 * MINUTE)  # taken back
+    requeued = sim.broker.get_job(job.id)
+    assert (requeued.status, requeued.interruptions, requeued.submitted_at) == ("queued", 1, 0)
+    assert requeued.node_id is None and requeued.started_at is None
+    lost, _, replacement = sim.broker.list_nodes(include_terminated=True)
+    assert (lost.status, lost.end_reason) == ("terminated", "reclaimed")
+    assert (replacement.interruptible, replacement.status) == (0, "launching")
+
+    sim.run_until_quiet()
+    done = sim.broker.get_job(job.id)
+    assert done.status == "succeeded"
+    assert done.finished_at - done.started_at == HOUR  # it started again from the beginning
+    assert done.started_at == 40 * MINUTE + BOOT
+    assert done.node_id == replacement.id
+
+
+def test_time_on_a_node_that_was_taken_back_is_still_counted_and_paid_for(calm):
+    sim = cheap_for_low(calm)
+    sim.broker.submit("vision", 1, HOUR, "low")
+    take_back_at(sim, 35 * MINUTE)
+    sim.run_until_quiet()
+    [vision] = cost_report(sim.conn, sim.settings, sim.clock.now())
+
+    # 30 minutes lost on the interruptible node (5 to 35), then the full hour on a normal one
+    assert vision.gpu_hours == pytest.approx(1.5)
+    assert vision.usage_cost == pytest.approx(0.5 * 0.35 + 1.0)
+    assert sum(t.total_cost for t in [vision]) == pytest.approx(sim.provider.invoice())
+
+
+def test_node_reclaimed_while_idle_or_booting_disturbs_nothing(calm):
+    sim = cheap_for_low(calm)
+    sim.broker.submit("vision", 1, HOUR, "low")
+    take_back_at(sim, 3 * MINUTE)  # before it is even ready
+    sim.run_until_quiet()
+
+    [job] = sim.broker.list_jobs()[0]
+    assert (job.status, job.interruptions) == ("succeeded", 0)
+    assert [n.end_reason for n in sim.broker.list_nodes(include_terminated=True)] == ["reclaimed", "idle"]

@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS nodes (
     team           TEXT NOT NULL,
     gpus           INTEGER NOT NULL,
     price_per_hour REAL NOT NULL,
+    interruptible  INTEGER NOT NULL DEFAULT 0,
     status         TEXT NOT NULL CHECK (status IN ('launching', 'ready', 'terminated')),
+    draining       INTEGER NOT NULL DEFAULT 0,
     launched_at    INTEGER NOT NULL,
     ready_at       INTEGER,
     idle_since     INTEGER,
@@ -41,15 +43,28 @@ CREATE TABLE IF NOT EXISTS jobs (
     submitted_at      INTEGER NOT NULL,
     started_at        INTEGER,
     finished_at       INTEGER,
+    interruptions     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (team, client_key)
 );
 CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs (status, submitted_at);
 CREATE INDEX IF NOT EXISTS jobs_by_node ON jobs (node_id, status);
 
+-- One row each time a job runs on a node. A job has more than one only if a node was
+-- taken from under it. GPU-hours and usage cost are computed from these.
+CREATE TABLE IF NOT EXISTS runs (
+    job_id     INTEGER NOT NULL REFERENCES jobs (id),
+    node_id    TEXT NOT NULL REFERENCES nodes (id),
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS runs_by_job ON runs (job_id);
+
 CREATE TABLE IF NOT EXISTS launch_backoff (
-    node_type TEXT PRIMARY KEY,
-    failures  INTEGER NOT NULL,
-    retry_at  INTEGER NOT NULL
+    node_type     TEXT NOT NULL,
+    interruptible INTEGER NOT NULL,
+    failures      INTEGER NOT NULL,
+    retry_at      INTEGER NOT NULL,
+    PRIMARY KEY (node_type, interruptible)
 );
 
 -- The simulated world. The broker never reads these tables -------------------
@@ -58,10 +73,13 @@ CREATE TABLE IF NOT EXISTS provider_nodes (
     id             TEXT PRIMARY KEY,
     type           TEXT NOT NULL,
     price_per_hour REAL NOT NULL,
-    state          TEXT NOT NULL CHECK (state IN ('launching', 'ready', 'failed', 'terminated')),
+    state          TEXT NOT NULL
+                   CHECK (state IN ('launching', 'ready', 'failed', 'reclaimed', 'terminated')),
     launched_at    INTEGER NOT NULL,
     ready_at       INTEGER,
     fails_at       INTEGER,
+    reclaim_at     INTEGER,
+    notified       INTEGER NOT NULL DEFAULT 0,
     ended_at       INTEGER
 );
 

@@ -125,17 +125,32 @@ def test_the_whole_trace_is_accounted_for(week):
 
 def test_no_node_ever_holds_two_teams_or_more_jobs_than_it_has_gpus(week):
     conn = week.sim.conn
-    assert (
-        conn.execute(
-            "SELECT COUNT(*) FROM jobs j JOIN nodes n ON n.id = j.node_id WHERE n.team != j.team"
-        ).fetchone()[0]
-        == 0
-    )
+    strangers = "SELECT COUNT(*) FROM runs r JOIN jobs j ON j.id = r.job_id JOIN nodes n ON n.id = r.node_id"
+    assert conn.execute(f"{strangers} WHERE n.team != j.team").fetchone()[0] == 0
     for node_id, gpus in conn.execute("SELECT id, gpus FROM nodes").fetchall():
         runs = conn.execute(
-            "SELECT started_at, finished_at, gpus FROM jobs WHERE node_id = ?", (node_id,)
+            "SELECT r.started_at, r.ended_at, j.gpus FROM runs r JOIN jobs j ON j.id = r.job_id"
+            " WHERE r.node_id = ?",
+            (node_id,),
         ).fetchall()
         assert peak_overlap([tuple(run) for run in runs]) <= gpus
+
+
+def test_interruptible_nodes_are_used_and_no_job_loses_a_node_twice(week):
+    conn = week.sim.conn
+    on_cheap_nodes = conn.execute(
+        "SELECT DISTINCT j.priority FROM runs r JOIN jobs j ON j.id = r.job_id"
+        " JOIN nodes n ON n.id = r.node_id WHERE n.interruptible"
+    ).fetchall()
+    assert "low" in [row[0] for row in on_cheap_nodes]
+    assert conn.execute("SELECT MAX(interruptions) FROM jobs").fetchone()[0] == 1
+    # after losing a node, a job only ever runs on normal nodes
+    second_chances = conn.execute(
+        "SELECT COUNT(*) FROM runs r JOIN jobs j ON j.id = r.job_id JOIN nodes n ON n.id = r.node_id"
+        " WHERE j.interruptions > 0 AND n.interruptible"
+        " AND r.started_at > (SELECT MIN(started_at) FROM runs WHERE job_id = j.id)"
+    ).fetchone()[0]
+    assert second_chances == 0
 
 
 def test_never_more_than_ten_nodes_alive(week):
@@ -150,9 +165,13 @@ def test_summary_adds_up(week):
     assert everyone.team == "all" and everyone.jobs == 478
     assert sum(team.jobs for team in summary[:-1]) == 478
     assert everyone.cost.total_cost == pytest.approx(week.sim.provider.invoice())
-    assert everyone.cost.gpu_hours == pytest.approx(
-        2092.4, abs=0.1
-    )  # fixed by the trace, whatever the policy
+    # The trace fixes 2,092.4 GPU-hours of work. A job that loses its node runs part of it twice.
+    lost = week.sim.conn.execute(
+        "SELECT SUM(j.gpus * (r.ended_at - r.started_at)) / 3600.0 FROM runs r JOIN jobs j ON j.id = r.job_id"
+        " JOIN nodes n ON n.id = r.node_id WHERE n.end_reason = 'reclaimed' AND r.ended_at = n.terminated_at"
+    ).fetchone()[0]
+    assert lost > 0
+    assert everyone.cost.gpu_hours == pytest.approx(2092.4 + lost, abs=0.1)
     assert everyone.wait_p50 <= everyone.wait_p90 <= everyone.wait_p95 <= everyone.wait_max < 12 * HOUR
 
 

@@ -6,12 +6,13 @@ from broker.simulation import Simulation
 SETTINGS = Settings(start_time=0)  # the real provider behaviour: random boots, duds, outages
 
 WORKLOAD = [
-    (0, "vision", 1, 30 * MINUTE),
-    (2 * MINUTE, "speech", 8, 2 * HOUR),
-    (3 * MINUTE, "vision", 4, HOUR),
-    (20 * MINUTE, "nlp", 2, 45 * MINUTE),
-    (50 * MINUTE, "vision", 1, 15 * MINUTE),
-    (3 * HOUR, "speech", 8, HOUR),
+    (0, "vision", 1, 30 * MINUTE, "normal"),
+    (2 * MINUTE, "speech", 8, 2 * HOUR, "normal"),
+    (3 * MINUTE, "vision", 4, HOUR, "normal"),
+    (5 * MINUTE, "nlp", 1, 60 * HOUR, "low"),  # long enough to lose its interruptible node
+    (20 * MINUTE, "nlp", 2, 45 * MINUTE, "normal"),
+    (50 * MINUTE, "vision", 1, 15 * MINUTE, "low"),
+    (3 * HOUR, "speech", 8, HOUR, "normal"),
 ]
 
 
@@ -26,7 +27,7 @@ def snapshot(sim: Simulation) -> dict:
 
 def run(path: str, restart_at: int | None) -> dict:
     sim = Simulation(path, SETTINGS)
-    for at, team, gpus, seconds in WORKLOAD:
+    for at, team, gpus, seconds, priority in WORKLOAD:
         if restart_at is not None and at >= restart_at:
             with sim.transaction():
                 sim.advance_to(restart_at)
@@ -38,7 +39,7 @@ def run(path: str, restart_at: int | None) -> dict:
             restart_at = None
         with sim.transaction():
             sim.advance_to(at)
-            sim.broker.submit(team, gpus, seconds)
+            sim.broker.submit(team, gpus, seconds, priority)
     with sim.transaction():
         sim.run_until_quiet()
     return snapshot(sim)
@@ -50,6 +51,7 @@ def test_restart_loses_nothing_and_the_run_continues_as_if_it_never_happened(tmp
 
     assert restarted == uninterrupted
     assert all(job.status == "succeeded" for job in restarted["jobs"])
+    assert [job.interruptions for job in restarted["jobs"]] == [0, 0, 0, 1, 0, 0, 0]
     assert all(node.status == "terminated" for node in restarted["nodes"])
 
 

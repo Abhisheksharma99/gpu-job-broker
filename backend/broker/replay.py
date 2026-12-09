@@ -134,7 +134,9 @@ def summarise(sim: Simulation) -> list[TeamSummary]:
     """One line per team and a final line for everyone. Wait = start time - submit time."""
     waits: dict[str, list[int]] = {}
     for team, wait in sim.conn.execute(
-        "SELECT team, started_at - submitted_at FROM jobs WHERE started_at IS NOT NULL ORDER BY 2"
+        # the wait is to the first start; a job that lost its node has later starts as well
+        "SELECT j.team, MIN(r.started_at) - j.submitted_at FROM jobs j JOIN runs r ON r.job_id = j.id"
+        " GROUP BY j.id ORDER BY 2"
     ):
         waits.setdefault(team, []).append(wait)
         waits.setdefault("all", []).append(wait)
@@ -177,16 +179,26 @@ def format_summary(summary: list[TeamSummary]) -> str:
 
 
 def format_fleet(sim: Simulation) -> str:
-    by_type = sim.conn.execute("SELECT type, COUNT(*) FROM nodes GROUP BY type ORDER BY type").fetchall()
-    never_booted = sim.conn.execute("SELECT COUNT(*) FROM nodes WHERE ready_at IS NULL").fetchone()[0]
-    launched = ", ".join(f"{count} {node_type}" for node_type, count in by_type)
-    return f"nodes launched: {launched}; {never_booted} never became ready"
+    count = sim.conn.execute
+    by_type = count("SELECT type, COUNT(*) FROM nodes GROUP BY type ORDER BY type").fetchall()
+    launched = ", ".join(f"{number} {node_type}" for node_type, number in by_type)
+    never_booted = count("SELECT COUNT(*) FROM nodes WHERE ready_at IS NULL").fetchone()[0]
+    interruptible = count("SELECT COUNT(*) FROM nodes WHERE interruptible").fetchone()[0]
+    reclaimed = count("SELECT COUNT(*) FROM nodes WHERE end_reason = 'reclaimed'").fetchone()[0]
+    rerun = count("SELECT COUNT(*) FROM jobs WHERE interruptions > 0").fetchone()[0]
+    return (
+        f"nodes launched: {launched}; {never_booted} never became ready\n"
+        f"interruptible nodes: {interruptible}, of which {reclaimed} were taken back;"
+        f" {rerun} jobs had to start again"
+    )
 
 
 def describe(name: str, settings: Settings) -> str:
+    cheap = "/".join(settings.interruptible_priorities) or "no"
     return (
         f"policy {name}: {settings.queue_order} order, at most {settings.max_nodes_per_team} nodes per team,"
-        f" idle timeout {settings.idle_timeout // MINUTE} min, provider seed {settings.seed}"
+        f" idle timeout {settings.idle_timeout // MINUTE} min, interruptible nodes for {cheap} jobs,"
+        f" provider seed {settings.seed}"
     )
 
 
@@ -197,6 +209,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--compare", action="store_true", help="run every policy and print them together")
     parser.add_argument("--idle-minutes", type=int, help="override the idle timeout")
     parser.add_argument("--team-cap", type=int, help="override the per-team node limit")
+    parser.add_argument("--on-demand-only", action="store_true", help="never use interruptible nodes")
     parser.add_argument("--seed", type=int, help="seed for the fake provider's weather")
     parser.add_argument("--db", default=":memory:", help="write the run to this SQLite file")
     parser.add_argument("--until", help="stop at this time (ISO 8601) and leave the rest unfinished")
@@ -212,6 +225,8 @@ def main(argv: list[str] | None = None) -> None:
             settings = replace(settings, idle_timeout=args.idle_minutes * MINUTE)
         if args.team_cap is not None:
             settings = replace(settings, max_nodes_per_team=args.team_cap)
+        if args.on_demand_only:
+            settings = replace(settings, interruptible_priorities=())
         if args.seed is not None:
             settings = replace(settings, seed=args.seed)
 

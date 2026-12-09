@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -28,7 +30,7 @@ def test_submit_then_get(client):
     assert job == {
         "id": 1, "team": "vision", "gpus": 2, "estimated_minutes": 60, "priority": "normal",
         "status": "queued", "node_id": None, "submitted_at": "1970-01-01T00:00:00Z",
-        "started_at": None, "finished_at": None,
+        "started_at": None, "finished_at": None, "interruptions": 0,
     }  # fmt: skip
     assert client.get("/jobs/1").json() == job
 
@@ -163,8 +165,26 @@ def test_cost_report_per_team_and_for_a_window(client):
     assert half_hour["teams"][1]["total_cost"] == 2.25
 
 
+def test_interruptible_nodes_and_interrupted_jobs_are_visible(calm):
+    sim = Simulation(":memory:", replace(calm, interruptible_priorities=("low",)))
+    client = TestClient(create_app(sim))
+    client.post("/jobs", json={**JOB, "priority": "low"})
+    sim.conn.execute("UPDATE provider_nodes SET reclaim_at = ?", (30 * MINUTES,))
+
+    [node] = client.get("/nodes").json()
+    assert (node["interruptible"], node["price_per_hour"], node["draining"]) == (True, 1.575, False)
+    advance(client, 28)
+    assert client.get("/nodes").json()[0]["draining"] is True
+
+    advance(client, 2)
+    job = client.get("/jobs/1").json()
+    assert (job["status"], job["interruptions"], job["node_id"]) == ("queued", 1, None)
+    [replacement] = client.get("/nodes").json()
+    assert replacement["interruptible"] is False
+
+
 def test_stats_show_queue_depth_longest_wait_and_provider_trouble(client, sim, monkeypatch):
-    monkeypatch.setattr(sim.provider, "_in_outage", lambda node_type, now: True)
+    monkeypatch.setattr(sim.provider, "_in_outage", lambda node_type, interruptible, now: True)
     client.post("/jobs", json=JOB)
     advance(client, 2)
 

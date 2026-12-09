@@ -103,3 +103,43 @@ def test_same_seed_gives_the_same_weather():
 
     assert history(1) == history(1)
     assert history(1) != history(2)
+
+
+def test_interruptible_node_costs_35_percent_and_is_taken_back_with_two_minutes_notice(calm):
+    provider, clock = make(calm)
+    node_id = provider.launch_node("gpu-l", interruptible=True)
+    provider._conn.execute("UPDATE provider_nodes SET reclaim_at = ?", (2 * HOUR,))
+    clock.set(5 * MINUTE)
+    assert provider.poll() == [(node_id, "ready")]
+
+    assert provider.next_event_at() == 2 * HOUR - 2 * MINUTE
+    clock.set(2 * HOUR - 2 * MINUTE)
+    assert provider.poll() == [(node_id, "notice")]
+    assert provider.poll() == []
+
+    clock.set(2 * HOUR)
+    assert provider.poll() == [(node_id, "reclaimed")]
+    assert provider.alive() == set()
+    clock.set(9 * HOUR)
+    assert provider.invoice() == pytest.approx(8.50 * 0.35 * 2)  # billing stopped when it was taken
+
+
+def test_normal_nodes_are_never_taken_back(calm):
+    provider, clock = make(calm)
+    node_id = provider.launch_node("gpu-s")
+    clock.set(5 * MINUTE)
+    provider.poll()
+
+    assert provider.next_event_at() is None
+    clock.set(1000 * HOUR)
+    assert provider.poll() == [] and provider.alive() == {node_id}
+
+
+def test_about_five_percent_of_interruptible_nodes_are_taken_back_in_any_hour():
+    provider, _ = make(Settings(dud_rate=0.0, outage_rate=0.0, max_nodes=5000, start_time=0))
+    for _ in range(4000):
+        provider.launch_node("gpu-s", interruptible=True)
+    lifetimes = [row[0] for row in provider._conn.execute("SELECT reclaim_at FROM provider_nodes")]
+
+    assert sum(life < HOUR for life in lifetimes) / len(lifetimes) == pytest.approx(0.05, abs=0.01)
+    assert sum(lifetimes) / len(lifetimes) == pytest.approx(20 * HOUR, rel=0.05)

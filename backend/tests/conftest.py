@@ -17,6 +17,7 @@ CALM = Settings(
     start_time=0,
     idle_timeout=10 * MINUTE,
     max_nodes_per_team=5,
+    interruptible_priorities=(),
 )
 
 

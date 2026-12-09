@@ -111,6 +111,9 @@ class Broker:
             raise InvalidTransition(f"job {job.id} is {job.status}; it cannot become {status}")
         now = self._clock.now()
         self._conn.execute("UPDATE jobs SET status = ?, finished_at = ? WHERE id = ?", (status, now, job.id))
+        self._conn.execute(
+            "UPDATE runs SET ended_at = ? WHERE job_id = ? AND ended_at IS NULL", (now, job.id)
+        )
         if job.node_id is not None:
             self._conn.execute(
                 "UPDATE nodes SET idle_since = ? WHERE id = ? AND NOT EXISTS"
@@ -166,13 +169,18 @@ class Broker:
         waiting = self._conn.execute("SELECT MIN(submitted_at) FROM jobs WHERE status = 'queued'")
         oldest = waiting.fetchone()[0]
         backoff = self._conn.execute(
-            "SELECT node_type, retry_at FROM launch_backoff WHERE retry_at > ? ORDER BY node_type", (now,)
+            "SELECT node_type, interruptible, retry_at FROM launch_backoff WHERE retry_at > ?"
+            " ORDER BY node_type, interruptible",
+            (now,),
         ).fetchall()
         statuses = (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED)
         return {
             "jobs": {status: counts.get(status, 0) for status in statuses},
             "longest_wait_seconds": 0 if oldest is None else now - oldest,
-            "launch_backoff": {row["node_type"]: row["retry_at"] for row in backoff},
+            "launch_backoff": {
+                row["node_type"] + " (interruptible)" * row["interruptible"]: row["retry_at"]
+                for row in backoff
+            },
         }
 
     # Control loop -----------------------------------------------------------
@@ -217,8 +225,15 @@ class Broker:
                     (now, now, node_id),
                 )
                 log.info("node %s is ready", node_id)
-            else:
+            elif event == "failed":
                 self._record_end(node_id, now, "launch_failed")
+            elif event == "notice":
+                # Two minutes is too short to save anything that is running (nothing is
+                # checkpointed), but it is enough to stop sending new work there.
+                self._conn.execute("UPDATE nodes SET draining = 1 WHERE id = ?", (node_id,))
+                log.info("node %s will be taken back", node_id)
+            else:
+                self._lose_node(node_id, now, "reclaimed")
 
     def _give_up_on_stuck_launches(self, now: int) -> None:
         """A node that is not ready well after the longest normal boot will never be.
@@ -244,7 +259,7 @@ class Broker:
                 self._terminate(node_id, now, "handed_over")
             for job_id, node_id in decisions.starts:
                 self._start(job_id, node_id, now)
-            if all(self._launch(team, node_type, now) for team, node_type in decisions.launches):
+            if all(self._launch(*launch, now) for launch in decisions.launches):
                 return
 
     def _unfinished(self) -> list[Job]:
@@ -253,7 +268,14 @@ class Broker:
 
     def _fleet(self) -> list[Capacity]:
         return [
-            Capacity(node.id, node.team, node.gpus, node.gpus - node.used_gpus, node.status == "ready")
+            Capacity(
+                node.id,
+                node.team,
+                node.gpus,
+                0 if node.draining else node.gpus - node.used_gpus,
+                node.status == "ready",
+                bool(node.interruptible),
+            )
             for node in self.list_nodes()
         ]
 
@@ -269,40 +291,50 @@ class Broker:
         if started != 1:
             raise RuntimeError(f"refusing to start job {job_id} on node {node_id}")
         self._conn.execute("UPDATE nodes SET idle_since = NULL WHERE id = ?", (node_id,))
+        self._conn.execute(
+            "INSERT INTO runs (job_id, node_id, started_at) VALUES (?, ?, ?)", (job_id, node_id, now)
+        )
         log.info("job %s started on %s", job_id, node_id)
 
-    def _launch(self, team: str, type_name: str, now: int) -> bool:
+    def _launch(self, team: str, type_name: str, interruptible: bool, now: int) -> bool:
         node_type = _NODE_TYPES[type_name]
         try:
-            node_id = self._provider.launch_node(type_name)
+            node_id = self._provider.launch_node(type_name, interruptible)
         except CapacityUnavailable:
-            self._back_off(type_name, now)
+            self._back_off(type_name, interruptible, now)
             return False
-        self._conn.execute("DELETE FROM launch_backoff WHERE node_type = ?", (type_name,))
         self._conn.execute(
-            "INSERT INTO nodes (id, type, team, gpus, price_per_hour, status, launched_at)"
-            " VALUES (?, ?, ?, ?, ?, 'launching', ?)",
-            (node_id, type_name, team, node_type.gpus, node_type.price_per_hour, now),
+            "DELETE FROM launch_backoff WHERE node_type = ? AND interruptible = ?", (type_name, interruptible)
         )
-        log.info("launched %s (%s) for team %s", node_id, type_name, team)
+        price = node_type.price_per_hour * (self._settings.interruptible_price if interruptible else 1)
+        self._conn.execute(
+            "INSERT INTO nodes (id, type, team, gpus, price_per_hour, interruptible, status, launched_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'launching', ?)",
+            (node_id, type_name, team, node_type.gpus, price, interruptible, now),
+        )
+        log.info("launched %s (%s%s) for team %s", node_id, type_name, " interruptible" * interruptible, team)
         return True
 
-    def _back_off(self, type_name: str, now: int) -> None:
+    def _back_off(self, type_name: str, interruptible: bool, now: int) -> None:
         """Wait longer after each refusal in a row: 1, 2, 4, 8, then 15 minutes."""
         row = self._conn.execute(
-            "SELECT failures FROM launch_backoff WHERE node_type = ?", (type_name,)
+            "SELECT failures FROM launch_backoff WHERE node_type = ? AND interruptible = ?",
+            (type_name, interruptible),
         ).fetchone()
         failures = (row["failures"] if row else 0) + 1
         delay = min(self._settings.backoff_base * 2 ** (failures - 1), self._settings.backoff_max)
         self._conn.execute(
-            "INSERT OR REPLACE INTO launch_backoff (node_type, failures, retry_at) VALUES (?, ?, ?)",
-            (type_name, failures, now + delay),
+            "INSERT OR REPLACE INTO launch_backoff (node_type, interruptible, failures, retry_at)"
+            " VALUES (?, ?, ?, ?)",
+            (type_name, interruptible, failures, now + delay),
         )
         log.info("provider has no %s capacity; next attempt in %d s", type_name, delay)
 
-    def _types_backing_off(self, now: int) -> set[str]:
-        rows = self._conn.execute("SELECT node_type FROM launch_backoff WHERE retry_at > ?", (now,))
-        return {row["node_type"] for row in rows}
+    def _types_backing_off(self, now: int) -> set[tuple[str, bool]]:
+        rows = self._conn.execute(
+            "SELECT node_type, interruptible FROM launch_backoff WHERE retry_at > ?", (now,)
+        )
+        return {(row["node_type"], bool(row["interruptible"])) for row in rows}
 
     def _reap_idle_nodes(self, now: int) -> None:
         """Give back nodes that have had no running job for idle_timeout.
@@ -321,6 +353,23 @@ class Broker:
     def _terminate(self, node_id: str, now: int, reason: str) -> None:
         self._provider.terminate_node(node_id)
         self._record_end(node_id, now, reason)
+
+    def _lose_node(self, node_id: str, now: int, reason: str) -> None:
+        """A node has gone while jobs were running on it. They go back to the queue.
+
+        A job keeps its original submission time, so it is at the front of its team's queue
+        again, and it restarts from the beginning: nothing is checkpointed.
+        """
+        self._conn.execute(
+            "UPDATE runs SET ended_at = ? WHERE node_id = ? AND ended_at IS NULL", (now, node_id)
+        )
+        requeued = self._conn.execute(
+            "UPDATE jobs SET status = 'queued', node_id = NULL, started_at = NULL,"
+            " interruptions = interruptions + 1 WHERE node_id = ? AND status = 'running'",
+            (node_id,),
+        ).rowcount
+        self._record_end(node_id, now, reason)
+        log.info("%d job(s) from %s went back to the queue", requeued, node_id)
 
     def _record_end(self, node_id: str, now: int, reason: str) -> None:
         self._conn.execute(
