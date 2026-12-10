@@ -180,6 +180,10 @@ job loses its node.
 One Angular 22 page: summary tiles, jobs (queued, running, finished), nodes with a square per GPU,
 cost per team for a chosen window, a submit form, and buttons that move the clock.
 
+![The page during the burst in the trace: 120 jobs queued and all ten nodes busy](docs/dashboard.png)
+
+That is `make demo`: Wednesday 06:20, the middle of the burst.
+
 `DashboardStore` merges a 2-second poll, manual refreshes and view changes into one RxJS stream and
 exposes it as signals. `switchMap` drops a reload that has been overtaken. A failed reload keeps the
 last data on screen and shows an error while polling continues. The job list is paged by the server.
@@ -208,9 +212,10 @@ cannot create two. In development `/api` is proxied to port 8000.
 
 ## Time and AI use
 
-About two and a half hours of working time on 2026-12-09, in two sittings. The first
-covered the brief. The second added interruptible nodes, the slot hand-over, aging, start-up
-reconciliation, metrics, the container image and CI.
+About two and a half hours of working time. On 2026-12-09 from about 17:25 to 19:35 IST I covered
+the brief, and from 22:08 to 22:30 IST I added interruptible nodes, the slot hand-over, aging,
+start-up reconciliation, metrics, the container image and CI. The next day I spent about ten
+minutes checking the published repository from a fresh clone.
 
 AI tools: Claude Code (Anthropic) was used throughout, for the code, the tests, the policy
 experiments and the first draft of this README.
